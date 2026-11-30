@@ -248,8 +248,7 @@ main { padding: 20px; }
 .monitor-rule-table th:nth-child(1) { width: 8%; }
 .monitor-rule-table th:nth-child(2) { width: 24%; }
 .monitor-rule-table th:nth-child(3) { width: 9%; }
-.monitor-rule-table th:nth-child(4) { width: 11%; }
-.monitor-rule-table th:nth-child(5) { width: auto; }
+.monitor-rule-table th:nth-child(4) { width: auto; }
 .table-link { border: 0; padding: 0 5px; background: none; color: #005a96; text-decoration: underline; }
 .score-text { font-weight: 700; }
 .score-healthy { color: var(--green); }.score-watch { color: #315f9c; }.score-single { color: #7656a8; }.score-double { color: #d88618; }.score-block { color: #d9534f; }

@@ -820,7 +820,7 @@ function renderRules(filter = 'all') {
     return `
     <tr>
       <td>${rule.id}</td><td>${alertMonitor ? `<strong>${monitorV2.names[rule.id]}</strong>` : rule.condition}</td>
-      <td class="score-text score-block">${rule.score}</td><td>${alertMonitor && ['S05', 'S06', 'S07'].includes(rule.id) ? '叠加' : rule.mode}</td><td>${alertMonitor ? monitorRuleDescription(rule.id) : rule.desc}</td>
+      <td class="score-text score-block">${rule.score}</td>${alertMonitor ? '' : `<td>${rule.mode}</td>`}<td>${alertMonitor ? monitorRuleDescription(rule.id) : rule.desc}</td>
     </tr>`;
   }).join('');
   const commonDeviceRow = alertMonitor && filter === 'all' ? `
@@ -828,7 +828,6 @@ function renderRules(filter = 'all') {
       <td>S00</td>
       <td><strong>${commonDeviceRuleName}</strong></td>
       <td class="score-text score-healthy">直接记100分</td>
-      <td>风险项优先</td>
       <td>设备号和完整设备信息都匹配同一条常用设备记录，且未命中风险 IP 或风险设备，直接记100分，不再计算其他项。常用设备可跨端匹配，注册设备仅限注册端。</td>
     </tr>` : '';
   const thresholdRow = filter === 'all' ? `
@@ -836,7 +835,7 @@ function renderRules(filter = 'all') {
       <td>告警阈值</td>
       <td>${alertMonitor ? '<strong>低分告警</strong>' : '本次登录评分低于设定分数时进入登录评分告警'}</td>
       <td class="alert-threshold-score">低于${scoringConfig.alertThreshold}分</td>
-      <td>满足即告警</td>
+      ${alertMonitor ? '' : '<td>满足即告警</td>'}
       <td>${alertMonitor ? `范围内的登录低于${scoringConfig.alertThreshold}分才告警，等于不告警。范围外不评分，不产生评分或告警记录。已保存的评分不重算。` : '可在“规则设置”中修改，支持1至100分'}</td>
     </tr>` : '';
   body.innerHTML = commonDeviceRow + ruleRows + thresholdRow;
@@ -1822,14 +1821,6 @@ function openMonitorParameters() {
   });
 }
 
-function openMonitorConfigAudit() {
-  const display = value => typeof value === 'object' ? JSON.stringify(value) : value;
-  const rows = monitorV2.state.audit.map(item => `<tr><td>${item.time}</td><td>${item.by}</td><td>${item.title}</td><td>${monitorEscape(display(item.before))}</td><td>${monitorEscape(display(item.after))}</td></tr>`).join('');
-  openDialog('修改记录', `<div class="detail-section"><table class="mini-table"><thead><tr><th>时间</th><th>修改人</th><th>配置</th><th>修改前</th><th>修改后</th></tr></thead><tbody>${rows || '<tr><td colspan="5">暂无修改记录</td></tr>'}</tbody></table></div><div class="admin-dialog-actions"><button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
-  $('#adminDialog').classList.add('score-detail-dialog');
-  $('[data-dialog-cancel]').addEventListener('click', closeDialog);
-}
-
 const dormancySettings = {
   dormantDays: { prefix: 'dormantAccount', title: '休眠账号设定', label: '未登录天数（天）', help: '距上次成功登录达到此天数即算休眠，等于也算。' },
   wakePenaltyDays: { prefix: 'wakePenalty', title: '唤醒后扣分天数', label: '扣分天数（天）', help: '从唤醒登录起按每24小时计1天，期间再次登录不顺延，到期即停止扣分。' },
@@ -2381,7 +2372,6 @@ if ($('#dormantAccountBaseValue')) {
     $(`#edit${control}Btn`).addEventListener('click', () => openDormantAccountConfig(key));
   }
 }
-if ($('#monitorAuditBtn')) $('#monitorAuditBtn').addEventListener('click', openMonitorConfigAudit);
 if ($('#loginScoreScopeBtn')) {
   try {
     const saved = JSON.parse(localStorage.getItem(loginScoreScopeKey));
