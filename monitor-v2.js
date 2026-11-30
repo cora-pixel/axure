@@ -84,5 +84,17 @@ const monitorV2 = (() => {
   function canCount({ wake, alerted, held, risk, whitelisted, time, previousCount }) {
     return !(wake || alerted || held || risk || whitelisted) && (previousCount == null || time - previousCount >= day);
   }
-  return { day, defaultDormancy, epoch, format, defaults, names, states, state, persist, writeAudit, reviewHistory, recordReview, wakeWindow, score, canCount };
+
+  function cityBaseline(loginTimes, now, { days, count, disabled }) {
+    if (disabled) return null;
+    const window = days * day;
+    const eligible = loginTimes.filter(time => time <= now && time > now - window).sort((a, b) => b - a);
+    const counted = [];
+    for (const time of eligible) {
+      if (!counted.length || counted.at(-1) - time >= day) counted.push(time);
+    }
+    return counted.length >= count ? { count: counted.length, last: counted[0], expiration: counted[count - 1] + window } : null;
+  }
+
+  return { day, defaultDormancy, epoch, format, defaults, names, states, state, persist, writeAudit, reviewHistory, recordReview, wakeWindow, score, canCount, cityBaseline };
 })();

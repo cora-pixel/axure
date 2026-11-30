@@ -288,6 +288,11 @@ function cityForIp(ip) {
   return ipLocation(ip).city;
 }
 
+function loginCity(row) {
+  if (!alertMonitor || (!row.revised && row.city == null)) return row.city ?? cityForIp(row.ip);
+  return monitorKnown(row.city) ? row.city : '未获取';
+}
+
 function deviceInfoForDevice(device) {
   if (!device || device === '未获取') return '未获取';
   if (device.startsWith('iphone-app-')) return 'iOS 18 / App';
@@ -298,7 +303,7 @@ function deviceInfoForDevice(device) {
 }
 
 function loginEnvironmentProfile(row) {
-  const city = row.city ?? cityForIp(row.ip);
+  const city = loginCity(row);
   const commonCities = alertMonitor
     ? [...monitorMemberState(row).common.values()].filter(item => item.kind === 'city').map(item => item.value).join('、') || '暂无常用城市'
     : row.condition.includes('城市不常用') ? '上海市、杭州市' : city;
@@ -328,7 +333,7 @@ function renderLoginEnvironmentRows(row, actionLabel) {
 const commonEnvironmentByMember = {
   '2795074': {
     ips: [['139.162.87.78', '72', '2026-11-15 20:18', '阈值命中'], ['47.76.91.34', '53', '2026-11-12 09:42', '阈值命中']],
-    citiesQualifiedByLogins: [['广州市', '2026-11-12T20:10:00+08:00']],
+    cityLogins: [['广州市', ['2026-11-04 20:10:00', '2026-11-06 20:10:00', '2026-11-08 20:10:00', '2026-11-10 20:10:00', '2026-11-12 20:10:00']]],
     devices: [['Win10-Chrome-xpMhmJ2mV5SVx2NRNZUW', '32', '2026-11-15 20:18', '阈值命中'], ['iOS-Safari-JRPu3of08JTLzcQXOVB8', '9', '2026-11-08 18:06', '验证通过']],
     registration: { ip: '139.162.87.78', device: 'Win10-Chrome-xpMhmJ2mV5SVx2NRNZUW' },
   },
@@ -366,7 +371,7 @@ const commonEnvironmentDisplayByUser = {
   'travelweb014@h8': {
     ips: ['118.31.22.14', '118.31.22.114', '118.31.88.14', '139.162.14.14'],
     cities: ['杭州市', '杭州市', '杭州市', '上海市'],
-    citiesQualifiedByLogins: [['苏州市', '2026-11-14T16:20:00+08:00']],
+    cityLogins: [['苏州市', ['2026-11-06 16:20:00', '2026-11-08 16:20:00', '2026-11-10 16:20:00', '2026-11-12 16:20:00', '2026-11-14 16:20:00']]],
     devices: ['Win10-Chrome-PC14', 'Web-H5-COMMON14', 'iOS-Safari-HISTORY14'],
     deviceInfos: ['Windows 10 / Chrome 130 / PC', 'Windows 11 / Chrome 130 / H5', 'iOS 18 / Safari / H5'],
   },
@@ -388,7 +393,10 @@ function monitorScoreRemarkCell(row) {
 }
 
 function recordMonitorLogin(row, scope = loginScoreScope, config = scoringConfig) {
-  const result = monitorV2.score(row, scope, config);
+  const useCityBaseline = row.unfamiliarCity === undefined && row.time && monitorKnown(row.city);
+  const { common } = useCityBaseline ? monitorMemberState(row, monitorV2.epoch(row.time)) : {};
+  const subject = common ? { ...row, unfamiliarCity: !common.has(monitorEntityKey({ kind: 'city', value: row.city })) } : row;
+  const result = monitorV2.score(subject, scope, config);
   if (!result) return null;
   const record = { ...row, ...result };
   loginScoreRows.push(record);
@@ -424,8 +432,6 @@ function fallbackCommonDevice(row) {
   return `Win10-Chrome-COMMON${suffix}`;
 }
 
-const monitorEnvironmentSnapshotTime = Date.parse('2026-11-19T16:25:00+08:00');
-
 function commonEnvironmentForRow(row) {
   const configured = commonEnvironmentDisplayByUser[row.user];
   const stored = commonEnvironmentByMember[row.memberId] || { ips: [], devices: [] };
@@ -437,24 +443,13 @@ function commonEnvironmentForRow(row) {
   const displayIps = alertMonitor ? availableIps.filter(ip => !isRiskEntityValue('ip', ip)) : availableIps;
   const cities = configured?.cities || [...new Set(displayIps.map(cityForIp).filter(city => city !== '未知'))];
   const displayCities = cities.length ? cities : row.condition.includes('城市不常用') ? ['上海市', '杭州市'] : [cityForIp(row.ip)];
-  const commonCities = new Map();
-  if (alertMonitor) {
-    for (const ip of displayIps) {
-      const city = cityForIp(ip);
-      if (city !== '未知') commonCities.set(city, '常用IP带出');
-    }
-    for (const [city, lastUsed] of configured?.citiesQualifiedByLogins || stored.citiesQualifiedByLogins || []) {
-      if (monitorEnvironmentSnapshotTime - Date.parse(lastUsed) >= commonEnvironmentConfig.city.days * 86400000) continue;
-      commonCities.set(city, commonCities.has(city) ? '常用IP带出、同城登录达标' : '同城登录达标');
-    }
-  }
   const devices = configured?.devices || stored.devices.map(item => item[0]) || [];
   const displayDevices = alertMonitor || devices.length ? devices : [deviceIsUncommon ? fallbackCommonDevice(row) : row.device];
   const deviceInfos = configured?.deviceInfos || (alertMonitor
     ? displayDevices.map(deviceInfoForDevice)
     : [...new Set(displayDevices.map(deviceInfoForDevice).filter(info => info !== '未获取'))]);
   const displayDeviceInfos = deviceInfos.length ? deviceInfos : ['暂无常用设备信息'];
-  return { ips: displayIps, cities: displayCities, commonCities: [...commonCities].map(([city, source]) => ({ city, source })),
+  return { ips: displayIps, cities: displayCities,
     devices: displayDevices, deviceInfos: displayDeviceInfos, registration: stored.registration };
 }
 
@@ -471,12 +466,10 @@ function openUserCommonEnvironmentDialog(row, source) {
     const locationCells = alertMonitor ? `<td>${country}</td><td>${city}</td>` : `<td>${environment.cities[index] || city}</td>`;
     return `<tr><td>${index + 1}</td><td>${ip}${registrationTag('ip', ip, '注册IP')}</td>${locationCells}</tr>`;
   }).join('');
-  const cityRows = environment.commonCities.map(({ city, source }, index) => `<tr><td>${index + 1}</td><td>${city}</td><td>${source}</td></tr>`).join('');
   const deviceRows = environment.devices.map((device, index) => `<tr><td>${index + 1}</td><td class="device-value">${device}${registrationTag('device', device, '注册设备')}</td><td>${environment.deviceInfos[index] || deviceInfoForDevice(device)}</td></tr>`).join('');
   openDialog('用户常用环境', `
     <div class="environment-account"><span>会员ID／账号</span><strong>${row.memberId}／${row.user}</strong></div>
     <div class="detail-section"><h3>${alertMonitor ? '常用IP' : 'IP维度'}</h3><table class="mini-table"><thead><tr><th>序号</th><th>常用IP</th>${alertMonitor ? '<th>归属国家／地区</th><th>归属城市</th>' : '<th>对应城市</th>'}</tr></thead><tbody>${ipRows || `<tr><td colspan="${alertMonitor ? 4 : 3}">暂无常用IP</td></tr>`}</tbody></table></div>
-    ${alertMonitor ? `<div class="detail-section"><h3>常用城市</h3><table class="mini-table"><thead><tr><th>序号</th><th>常用城市</th><th>认定来源</th></tr></thead><tbody>${cityRows || '<tr><td colspan="3">暂无常用城市</td></tr>'}</tbody></table></div>` : ''}
     <div class="detail-section"><h3>设备维度</h3><table class="mini-table"><thead><tr><th>序号</th><th>常用设备号</th><th>对应设备信息</th></tr></thead><tbody>${deviceRows || '<tr><td colspan="3">暂无常用设备</td></tr>'}</tbody></table></div>
     <div class="admin-dialog-actions"><button class="admin-btn secondary" data-back-score-detail>返回评分明细</button><button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
   $('[data-back-score-detail]').addEventListener('click', () => {
@@ -777,7 +770,7 @@ function updateScoreUI() {
 
 const monitorRuleConditions = {
   S01: '本次 IP 不是常用 IP',
-  S02: '当前城市不属于会员常用地，或IP归属城市缺失',
+  S02: '本次定位的城市不是会员常用城市，或未获取到城市',
   S03: '设备号未获取、无效或不属于本端常用设备（含本端没有常用设备）',
   S04: '本端常用设备号匹配，但本次设备信息与该设备记录不一致；任一方未采集时不判断',
   S05: '本次登录处于休眠唤醒期',
@@ -801,13 +794,13 @@ function monitorRuleDescription(id) {
     case 'S01':
       return `不是常用 IP 时扣分。${ip.disabled ? '按登录次数认定已禁用。' : `同一会员最近${ip.days}天用同一有效 IP 成功登录至少${ip.count}次（间隔至少24小时）即算常用，满${ip.expiryDays}天未有效使用则过期。`}注册 IP为永久常用IP，风险 IP 不记为常用。`;
     case 'S02':
-      return `不是常用城市或城市未获取时扣分。常用 IP 所在城市直接记为常用；IP 失效后不再作为认定来源。${city.disabled ? '按同城登录次数认定已禁用。' : `同一会员最近${city.days}天在同一城市成功登录至少${city.count}次（间隔至少24小时，可跨 IP、跨端）也算常用。`}`;
+      return `不是常用城市或城市未获取时扣分。${city.disabled ? '按同城登录次数认定已禁用。' : `按登录时实际定位的城市统计，同一会员最近${city.days}天在同一城市成功登录至少${city.count}次（间隔至少24小时，可跨 IP、跨端）即算常用；次数不足时失效。`}常用城市和常用 IP 分开判断，互不影响。`;
     case 'S03':
       return `设备号缺失、无效或不是本端常用设备号时扣分，不再判断 S04。PC、H5、App 分开统计。${device.disabled ? '按登录次数认定已禁用。' : `同一会员最近${device.days}天在同一端用同一有效设备号成功登录至少${device.count}次（间隔至少24小时）即算常用，满${device.expiryDays}天未有效使用则过期。`}注册设备仅在注册端永久常用，风险设备不记为常用。`;
     case 'S04':
-      return '本端常用设备号匹配，但本次完整设备信息和该设备的记录不一致时扣分。任一方缺失时不扣本项，也不能据此直评100分。设备信息跟随常用设备记录，不单独累计次数。';
+      return '本端常用设备号匹配，但本次完整设备信息和该设备的记录不一致时扣分。设备信息跟随常用设备记录，不单独累计次数。';
     case 'S05':
-      return `距上次成功登录满${monitorV2.state.dormantDays}天即触发。从唤醒登录起${monitorV2.state.wakePenaltyDays}×24小时内扣分，再次登录不顺延，期间不累计常用环境。两项天数在基本配置中分别设置。`;
+      return `连续${monitorV2.state.dormantDays}天及以上未成功登录，重新登录时触发。从该次登录起${monitorV2.state.wakePenaltyDays}×24小时内扣分，再次登录不顺延，期间不累计常用环境。两项天数在基本配置中分别设置。`;
     case 'S06': return monitorRiskRuleDescription('ip');
     case 'S07': return monitorRiskRuleDescription('device');
     default: return '';
@@ -986,21 +979,22 @@ function bindMonitorMemberLinks(container, rows) {
 
 const monitorEntityNames = { ip: 'IP', city: '城市', device: '设备号' };
 const monitorEntityKey = ({ kind, value, channel = '' }) => JSON.stringify([kind, channel, value]);
-const monitorKnown = value => value && !['未获取', '未知', '未采集', '--'].includes(value);
+function monitorKnown(value) {
+  return value && !['未获取', '未知', '未采集', '--'].includes(value);
+}
 
 function monitorLoginEntities(row) {
-  const city = row.city ?? cityForIp(row.ip);
+  const city = row.city;
   const channel = loginChannel(row);
   return [
-    monitorKnown(row.ip) && { kind: 'ip', value: row.ip, city },
+    monitorKnown(row.ip) && { kind: 'ip', value: row.ip },
     monitorKnown(city) && { kind: 'city', value: city },
     monitorKnown(row.device) && row.deviceValid !== false && monitorKnown(channel) &&
       { kind: 'device', value: row.device, channel },
   ].filter(Boolean);
 }
 
-function monitorMemberState(row) {
-  const now = monitorClock();
+function monitorMemberState(row, now = monitorClock()) {
   const base = commonEnvironmentByMember[row.memberId];
   const example = commonEnvironmentDisplayByUser[row.user];
   const common = new Map();
@@ -1018,25 +1012,23 @@ function monitorMemberState(row) {
       holds.set(key, existing);
     }
   }
-  const insert = (entity, source, count, last, start = last, ipExpiry = null) => {
+  const insert = (entity, source, count, last, start = last, expiresAt = null) => {
     const key = monitorEntityKey(entity);
     const removed = monitorV2.state.removed[row.memberId]?.[key];
     if (removed && (source !== '运营确认' || removed.time >= start)) return;
     if (entity.kind === 'ip' && (isRiskEntityValue('ip', entity.value) || monitorV2.state.whitelist.includes(entity.value))) return;
     if (entity.kind === 'device' && isRiskEntityValue('device', entity.value, entity.channel)) return;
-    const expiration = source === '注册' ? Infinity : ipExpiry ??
-      (start + (entity.kind === 'city' ? commonEnvironmentConfig.city.days : commonEnvironmentConfig[entity.kind].expiryDays) * monitorV2.day);
+    const expiration = source === '注册' ? Infinity : expiresAt ?? (start + commonEnvironmentConfig[entity.kind].expiryDays * monitorV2.day);
     if (expiration <= now) return;
     const previous = common.get(key);
     if (previous?.source === '注册') return;
-    if (entity.kind === 'city' && previous && previous.expiration > expiration) return;
     common.set(key, { ...entity, key, source, count, last, expiration });
   };
   const storedIps = example?.ips.map(ip => [ip, '—', '2026-11-18 10:00:00']) ??
     base?.ips.filter(item => item[3] !== '观察中') ?? [];
   for (const [value, count, last] of storedIps) {
     const source = base?.registration?.ip === value ? '注册' : '自动累计';
-    insert({ kind: 'ip', value, city: cityForIp(value) }, source, count, monitorV2.epoch(last));
+    insert({ kind: 'ip', value }, source, count, monitorV2.epoch(last));
   }
   const storedDevices = example?.devices.map(device => [device, '—', '2026-11-18 10:00:00']) ?? base?.devices ?? [];
   for (const [value, count, last] of storedDevices) {
@@ -1044,20 +1036,14 @@ function monitorMemberState(row) {
     const info = example?.deviceInfos?.[example.devices.indexOf(value)] || deviceInfoForDevice(value);
     insert({ kind: 'device', value, channel: info.split(' / ').at(-1) }, source, count, monitorV2.epoch(last));
   }
-  for (const [value, last] of example?.citiesQualifiedByLogins ?? base?.citiesQualifiedByLogins ?? []) {
-    insert({ kind: 'city', value }, '自动累计', '—', Date.parse(last));
+  for (const [value, times] of example?.cityLogins ?? base?.cityLogins ?? []) {
+    const city = monitorV2.cityBaseline(times.map(monitorV2.epoch), now, commonEnvironmentConfig.city);
+    if (city) insert({ kind: 'city', value }, '自动累计', city.count, city.last, city.last, city.expiration);
   }
   for (const { alert, decision } of confirmed.sort((a, b) => a.decision.time - b.decision.time)) {
     for (const entity of monitorLoginEntities(alert)) {
       if (entity.kind === 'city' || holds.has(monitorEntityKey(entity))) continue;
       insert(entity, '运营确认', 0, monitorV2.epoch(alert.time), decision.time);
-    }
-  }
-  for (const item of [...common.values()]) {
-    if (item.kind === 'ip' && monitorKnown(item.city)) {
-      const city = { kind: 'city', value: item.city };
-      if (item.source === '运营确认' && holds.has(monitorEntityKey(city))) continue;
-      insert(city, item.source, '—', item.last, item.last, item.expiration);
     }
   }
   return { common, holds };
@@ -1100,7 +1086,7 @@ function renderMonitorLoginAlerts(rows) {
   const sorted = rows.filter(row => status === 'all' || status === monitorStatus(row)).sort((a, b) => b.time.localeCompare(a.time));
   $('#loginAlertTableBody').innerHTML = sorted.map(row => {
     const state = monitorStatus(row);
-    return `<tr><td>${monitorMemberLink(row)}</td><td>${row.user}</td><td>${formatLoginTime(row.time)}</td><td>${loginChannel(row)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-login-value' : ''}">${row.ip}</td><td>${row.city ?? cityForIp(row.ip)}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-login-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td class="score-condition">${monitorHits(row)}</td><td>${renderAccountStatus(row.memberId)}</td><td>${monitorV2.states[state]}</td><td><button class="table-link" data-login-alert-detail="${row.id}">告警明细</button></td></tr>`;
+    return `<tr><td>${monitorMemberLink(row)}</td><td>${row.user}</td><td>${formatLoginTime(row.time)}</td><td>${loginChannel(row)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-login-value' : ''}">${row.ip}</td><td>${loginCity(row)}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-login-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td class="score-condition">${monitorHits(row)}</td><td>${renderAccountStatus(row.memberId)}</td><td>${monitorV2.states[state]}</td><td><button class="table-link" data-login-alert-detail="${row.id}">告警明细</button></td></tr>`;
   }).join('') || '<tr><td colspan="12" class="empty-table-cell">暂无数据</td></tr>';
   $('#loginAlertTotal').textContent = sorted.length;
   const pendingCount = loginAlertRows.filter(row => ['pending', 'ignored'].includes(monitorStatus(row))).length;
@@ -1965,15 +1951,13 @@ function openCommonEnvironmentConfigDialog(type) {
   const title = `常用${targetLabel}判定配置`;
   const hasExpiry = 'expiryDays' in defaults;
   const valueLabel = `统计天数,${isCity ? '同城成功登录次数' : `${targetLabel}使用次数`}${hasExpiry ? ',过期天数' : ''}`;
-  const expiryHint = isCity
-    ? '。第3项仅用于按同城登录次数认定的常用地，从最后一次有效同城登录起算；常用IP带出的城市跟随该IP。'
-    : '。第3项从最后一次有效使用起算，注册环境不受此限制。';
+  const expiryHint = '。第3项从最后一次有效使用起算，注册环境不受此限制。';
   const description = alertMonitor ? {
     ip: '同一会员在统计窗口内使用同一有效IP成功登录达到配置次数，认定为常用IP。有效注册IP可直接认定，不按时间过期；生效中的风险IP不能算常用。',
-    city: '仍可用的常用IP所在城市直接认定，并随该IP有效；也可按同一会员、同一城市的滚动窗口累计，可跨IP和渠道。',
+    city: '按登录时实际定位的城市统计。会员在滚动窗口内同城成功登录达到配置次数，即记为常用城市，次数不足时失效。可跨IP和渠道，与常用IP的认定和过期无关。',
     device: 'PC、H5、App分开统计，Android和iOS同属App。有效注册设备仅归属注册端，不按时间过期；风险设备不能算常用，完整设备信息跟随常用设备。',
   }[type] : `配置格式为“${valueLabel}”。例如30,5表示同一账号的同一有效${targetLabel}在30天内成功登录达到5次后，认定为常用${targetLabel}。`;
-  const criterion = alertMonitor ? `相邻两次计入的成功登录须间隔至少24小时。页面刷新、Token续期不计；${isCity ? '无效IP、无法识别的城市及风险IP的登录不累计。禁用此配置只停止按同城次数补充认定，不影响常用IP带出的城市。' : `无效${targetLabel}和风险期间的使用不累计。刚达标从下次登录生效。`}`
+  const criterion = alertMonitor ? `相邻两次计入的成功登录须间隔至少24小时。页面刷新、Token续期不计；${isCity ? '城市未获取、无效IP或风险IP的登录不累计。刚达标从下次登录生效。' : `无效${targetLabel}和风险期间的使用不累计。刚达标从下次登录生效。`}`
     : `只统计成功登录；页面刷新、Token续期和无效${targetLabel}不计次数。同一${targetLabel}按会员ID分别统计。`;
   openDialog(`设置配置：${title}`, `
     <div class="config-detail-form">
