@@ -776,7 +776,7 @@ function updateScoreUI() {
 }
 
 const monitorRuleConditions = {
-  S01: '当前IP不是会员常用IP，也不是注册IP',
+  S01: '本次 IP 不是常用 IP',
   S02: '当前城市不属于会员常用地，或IP归属城市缺失',
   S03: '设备号未获取、无效或不属于本端常用设备（含本端没有常用设备）',
   S04: '本端常用设备号匹配，但本次设备信息与该设备记录不一致；任一方未采集时不判断',
@@ -799,13 +799,13 @@ function monitorRuleDescription(id) {
   const { ip, city, device } = commonEnvironmentConfig;
   switch (id) {
     case 'S01':
-      return `既不是常用 IP，也不是注册 IP 时扣分。${ip.disabled ? '按登录次数认定已禁用。' : `同一会员最近${ip.days}天用同一有效 IP 成功登录至少${ip.count}次（间隔至少24小时）即算常用，满${ip.expiryDays}天未有效使用则过期。`}注册 IP 不过期，风险 IP 不算常用。`;
+      return `不是常用 IP 时扣分。${ip.disabled ? '按登录次数认定已禁用。' : `同一会员最近${ip.days}天用同一有效 IP 成功登录至少${ip.count}次（间隔至少24小时）即算常用，满${ip.expiryDays}天未有效使用则过期。`}注册 IP为永久常用IP，风险 IP 不记为常用。`;
     case 'S02':
-      return `城市未获取或非常用时扣分。常用 IP 的归属城市随该 IP 认定为常用。${city.disabled ? '按同城次数认定已禁用。' : `其他城市最近${city.days}天内成功登录至少${city.count}次也算常用，计数间隔至少24小时，可跨 IP、跨端。`}`;
+      return `不是常用城市或城市未获取时扣分。常用 IP 所在城市直接记为常用；IP 失效后不再作为认定来源。${city.disabled ? '按同城登录次数认定已禁用。' : `同一会员最近${city.days}天在同一城市成功登录至少${city.count}次（间隔至少24小时，可跨 IP、跨端）也算常用。`}`;
     case 'S03':
-      return `设备号缺失、无效或不是本端常用设备时扣分，不再判断 S04。PC、H5、App 分开统计；同端注册设备不过期，风险设备不算常用。${device.disabled ? '按登录次数认定已禁用。' : `同一会员最近${device.days}天用同一设备号成功登录至少${device.count}次（间隔至少24小时）即算常用，满${device.expiryDays}天未有效使用则过期。`}`;
+      return `设备号缺失、无效或不是本端常用设备号时扣分，不再判断 S04。PC、H5、App 分开统计。${device.disabled ? '按登录次数认定已禁用。' : `同一会员最近${device.days}天在同一端用同一有效设备号成功登录至少${device.count}次（间隔至少24小时）即算常用，满${device.expiryDays}天未有效使用则过期。`}注册设备仅在注册端永久常用，风险设备不记为常用。`;
     case 'S04':
-      return '设备号是本端常用设备，但本次与该设备记录的完整信息不同时扣分。任一方缺失时不扣本项，也不能直评100分。';
+      return '本端常用设备号匹配，但本次完整设备信息和该设备的记录不一致时扣分。任一方缺失时不扣本项，也不能据此直评100分。设备信息跟随常用设备记录，不单独累计次数。';
     case 'S05':
       return `距上次成功登录满${monitorV2.state.dormantDays}天即触发。从唤醒登录起${monitorV2.state.wakePenaltyDays}×24小时内扣分，再次登录不顺延，期间不累计常用环境。两项天数在基本配置中分别设置。`;
     case 'S06': return monitorRiskRuleDescription('ip');
