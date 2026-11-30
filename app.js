@@ -793,7 +793,7 @@ function monitorRuleDescription(id) {
     case 'S04':
       return '本端常用设备号匹配，但本次完整设备信息和该设备的记录不一致时扣分。设备信息跟随常用设备记录，不单独累计次数。';
     case 'S05':
-      return `连续${monitorV2.state.dormantDays}天及以上未成功登录，重新登录时触发。从该次登录起${monitorV2.state.wakePenaltyDays}×24小时内扣分，再次登录不顺延，期间不累计常用环境。两项天数在基本配置中分别设置。`;
+      return `连续${monitorV2.state.dormantDays}天及以上未成功登录，重新登录时触发。从该次登录起${monitorV2.state.wakePenaltyDays}×24小时内扣分，再次登录不顺延，期间不累计常用环境。两项天数取自基本配置的「休眠账号设定」。`;
     case 'S06': return monitorRiskRuleDescription('ip');
     case 'S07': return monitorRiskRuleDescription('device');
     default: return '';
@@ -1835,33 +1835,31 @@ function openMonitorParameters() {
   });
 }
 
-const dormancySettings = {
-  dormantDays: { prefix: 'dormantAccount', title: '休眠账号设定', label: '未登录天数（天）', help: '距上次成功登录达到此天数即算休眠，等于也算。' },
-  wakePenaltyDays: { prefix: 'wakePenalty', title: '唤醒后扣分天数', label: '扣分天数（天）', help: '从唤醒登录起按每24小时计1天，期间再次登录不顺延，到期即停止扣分。' },
-};
+const dormancyConfigValue = ({ dormantDays, wakePenaltyDays }) => `${dormantDays},${wakePenaltyDays}`;
 
 function renderDormantAccountConfig() {
-  for (const [key, { prefix }] of Object.entries(dormancySettings)) {
-    $(`#${prefix}BaseValue`).textContent = monitorV2.state[key];
-    $(`#${prefix}DefaultValue`).textContent = monitorV2.defaultDormancy[key];
-  }
+  $('#dormantAccountBaseValue').textContent = dormancyConfigValue(monitorV2.state);
+  $('#dormantAccountDefaultValue').textContent = dormancyConfigValue(monitorV2.defaultDormancy);
 }
 
-function openDormantAccountConfig(key) {
-  const { prefix, title, label, help } = dormancySettings[key];
-  const inputId = `${prefix}Days`;
-  openDialog(title, `<div class="config-detail-form">
-    <label class="config-detail-label" for="${inputId}">${label}</label>
-    <div><input id="${inputId}" type="number" step="1" min="1" value="${monitorV2.state[key]}"><p class="field-help">${help}</p></div>
+function openDormantAccountConfig() {
+  openDialog('休眠账号设定', `<div class="config-detail-form">
+    <label class="config-detail-label" for="dormantAccountValue">基础配置：</label>
+    <div><input id="dormantAccountValue" type="text" value="${dormancyConfigValue(monitorV2.state)}" aria-describedby="dormantAccountHelp"><p class="field-help" id="dormantAccountHelp">未成功登录天数,唤醒后扣分天数。用英文逗号分隔，例如${dormancyConfigValue(monitorV2.defaultDormancy)}。</p></div>
     </div><p class="config-error" id="dormantAccountError" aria-live="polite"></p>
     <div class="admin-dialog-actions"><button class="admin-btn secondary" data-dialog-cancel>取消</button><button class="admin-btn" data-save-dormant-account>保存设置</button></div>`);
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
   $('[data-save-dormant-account]').addEventListener('click', () => {
-    const value = Number($(`#${inputId}`).value);
-    if (!isPositiveInteger(value)) { $('#dormantAccountError').textContent = '请输入大于0的整数天数。'; return; }
-    const previous = monitorV2.state[key];
-    monitorV2.state[key] = value;
-    monitorV2.writeAudit(title, previous, value);
+    const value = $('#dormantAccountValue').value.trim();
+    const days = value.split(',').map(Number);
+    if (!/^\d+\s*,\s*\d+$/.test(value) || !days.every(isPositiveInteger)) {
+      $('#dormantAccountError').textContent = '请用英文逗号分隔两个大于0的整数天数，例如30,7。';
+      return;
+    }
+    const previous = dormancyConfigValue(monitorV2.state);
+    const [dormantDays, wakePenaltyDays] = days;
+    Object.assign(monitorV2.state, { dormantDays, wakePenaltyDays });
+    monitorV2.writeAudit('休眠账号设定', previous, dormancyConfigValue(monitorV2.state));
     renderDormantAccountConfig();
     renderRules();
     closeDialog();
@@ -2378,11 +2376,8 @@ if ($('#ruleSettingsBtn')) $('#ruleSettingsBtn').addEventListener('click', openS
 if ($('#monitorParamsBtn')) $('#monitorParamsBtn').addEventListener('click', openMonitorParameters);
 if ($('#dormantAccountBaseValue')) {
   renderDormantAccountConfig();
-  for (const [key, { prefix }] of Object.entries(dormancySettings)) {
-    const control = prefix[0].toUpperCase() + prefix.slice(1);
-    $(`#set${control}Btn`).addEventListener('click', () => openDormantAccountConfig(key));
-    $(`#edit${control}Btn`).addEventListener('click', () => openDormantAccountConfig(key));
-  }
+  $('#setDormantAccountBtn').addEventListener('click', openDormantAccountConfig);
+  $('#editDormantAccountBtn').addEventListener('click', openDormantAccountConfig);
 }
 if ($('#loginScoreScopeBtn')) {
   try {
