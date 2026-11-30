@@ -968,6 +968,11 @@ function renderAccountStatus(memberId) {
 const monitorClock = () => Math.max(Date.now(), monitorV2.epoch('2026-11-30 16:00:00'));
 const monitorEscape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const monitorStatus = row => monitorV2.state.decisions[row.id]?.status || 'pending';
+const monitorAlertIndex = () => alertMonitor ? new Map(loginAlertRows.map(row => [row.id, row])) : null;
+function monitorScoreRecordStatus(row, alertsById) {
+  const alert = alertsById?.get(row.alertId || row.id);
+  return alert ? monitorStatus(alert) : null;
+}
 const monitorHits = row => {
   const hits = row.breakdown.map(([rule, , score]) => `${rule} ${score}`).join('；');
   return hits ? (row.revised ? '' : '历史：') + hits : row.condition;
@@ -1094,8 +1099,8 @@ function renderMonitorLoginAlerts(rows) {
   const sorted = rows.filter(row => status === 'all' || status === monitorStatus(row)).sort((a, b) => b.time.localeCompare(a.time));
   $('#loginAlertTableBody').innerHTML = sorted.map(row => {
     const state = monitorStatus(row);
-    return `<tr><td>${monitorMemberLink(row)}</td><td>${row.user}</td><td>${formatLoginTime(row.time)}</td><td>${loginChannel(row)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-login-value' : ''}">${row.ip}</td><td>${row.city ?? cityForIp(row.ip)}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-login-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td class="score-condition">${monitorHits(row)}</td><td>${monitorV2.states[state]}</td><td><button class="table-link" data-login-alert-detail="${row.id}">告警明细</button></td></tr>`;
-  }).join('') || '<tr><td colspan="11" class="empty-table-cell">暂无数据</td></tr>';
+    return `<tr><td>${monitorMemberLink(row)}</td><td>${row.user}</td><td>${formatLoginTime(row.time)}</td><td>${loginChannel(row)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-login-value' : ''}">${row.ip}</td><td>${row.city ?? cityForIp(row.ip)}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-login-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td class="score-condition">${monitorHits(row)}</td><td>${renderAccountStatus(row.memberId)}</td><td>${monitorV2.states[state]}</td><td><button class="table-link" data-login-alert-detail="${row.id}">告警明细</button></td></tr>`;
+  }).join('') || '<tr><td colspan="12" class="empty-table-cell">暂无数据</td></tr>';
   $('#loginAlertTotal').textContent = sorted.length;
   const pendingCount = loginAlertRows.filter(row => ['pending', 'ignored'].includes(monitorStatus(row))).length;
   for (const id of ['loginAlertTabBadge', 'accountAlertBadge']) {
@@ -1272,17 +1277,18 @@ function openLoginAlertDetail(alertId) {
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
 }
 
-function renderScoreRecords(rows = loginScoreRows) {
+function renderScoreRecords(rows = loginScoreRows, alertsById = monitorAlertIndex()) {
   const sortedRows = [...rows].sort((a, b) => b.time.localeCompare(a.time));
   $('#scoreRecordTableBody').innerHTML = sortedRows.map(row => {
     const canVerify = !readOnlyAlerts && ['待验证', '验证失败', '验证通过'].includes(row.disposition);
     const selectCell = readOnlyAlerts ? '' : `<td>${canVerify ? `<input type="checkbox" class="score-record-select" data-record-id="${row.id}" aria-label="选择${row.user}的评分记录">` : ''}</td>`;
     const statusCell = readOnlyAlerts ? '' : `<td><span class="alert-record-status ${row.disposition === '验证失败' ? 'failed' : row.disposition === '待验证' ? 'pending' : 'closed'}">${row.disposition === '无需处置' ? '正常' : row.disposition}</span></td>`;
+    const reviewCell = alertMonitor ? `<td>${monitorV2.states[monitorScoreRecordStatus(row, alertsById)] || '—'}</td>` : '';
     const noteCell = readOnlyAlerts ? '' : `<td class="record-note">${row.note || '--'}</td>`;
     const verifyButton = canVerify ? `<button class="table-link" data-score-record-verify="${row.id}">手动验证</button>` : '';
-    return `<tr>${selectCell}<td>${alertMonitor ? monitorMemberLink(row) : row.memberId}</td><td>${row.user}</td><td>${formatLoginTime(row.time)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-login-value' : ''}">${row.ip}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-login-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td class="score-condition">${alertMonitor ? monitorHits(row) : row.condition}</td>${statusCell}<td>${renderAccountStatus(row.memberId)}</td>${noteCell}${monitorScoreRemarkCell(row)}<td><button class="table-link" data-score-record-detail="${row.id}">评分明细</button>${verifyButton}</td></tr>`;
+    return `<tr>${selectCell}<td>${alertMonitor ? monitorMemberLink(row) : row.memberId}</td><td>${row.user}</td><td>${formatLoginTime(row.time)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-login-value' : ''}">${row.ip}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-login-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td class="score-condition">${alertMonitor ? monitorHits(row) : row.condition}</td>${statusCell}<td>${renderAccountStatus(row.memberId)}</td>${reviewCell}${noteCell}${monitorScoreRemarkCell(row)}<td><button class="table-link" data-score-record-detail="${row.id}">评分明细</button>${verifyButton}</td></tr>`;
   }).join('');
-  if (!sortedRows.length) $('#scoreRecordTableBody').innerHTML = `<tr><td colspan="${alertMonitor ? 10 : readOnlyAlerts ? 9 : 12}" class="empty-table-cell">暂无数据</td></tr>`;
+  if (!sortedRows.length) $('#scoreRecordTableBody').innerHTML = `<tr><td colspan="${alertMonitor ? 11 : readOnlyAlerts ? 9 : 12}" class="empty-table-cell">暂无数据</td></tr>`;
   $('#scoreRecordTotal').textContent = sortedRows.length;
   if (alertMonitor) bindMonitorMemberLinks($('#scoreRecordTableBody'), sortedRows);
   $$('[data-score-record-detail]').forEach(button => button.addEventListener('click', () => openScoreRecordDetail(button.dataset.scoreRecordDetail)));
@@ -1320,12 +1326,11 @@ function renderFilteredScoreRecords() {
   const accountStatus = $('#scoreRecordAccountStatus').value;
   const rule = $('#scoreRecordRule')?.value || 'all';
   const reviewStatus = $('#scoreRecordReviewStatus')?.value || 'all';
-  const alertsById = reviewStatus === 'all' ? null : new Map(loginAlertRows.map(row => [row.id, row]));
+  const alertsById = monitorAlertIndex();
   const matchesTime = matchesLoginTimeRange($('#scoreRecordLoginStart').value, $('#scoreRecordLoginEnd').value);
   renderScoreRecords(loginScoreRows.filter(row => {
     const searchable = { memberId: row.memberId, user: row.user, ip: row.ip, device: row.device }[type].toLowerCase();
     const displayStatus = row.disposition === '无需处置' ? '正常' : row.disposition;
-    const alert = alertsById?.get(row.alertId || row.id);
     const matchesKeyword = scoreRecordRiskScope
       ? searchable === keyword && (!scoreRecordRiskScope.channel || loginChannel(row) === scoreRecordRiskScope.channel)
       : !keyword || searchable.includes(keyword);
@@ -1334,8 +1339,8 @@ function renderFilteredScoreRecords() {
       (status === 'all' || displayStatus === status) &&
       (accountStatus === 'all' || memberAccountStatus(row.memberId) === accountStatus) &&
       matchesMonitorRule(row, rule) && matchesTime(row) &&
-      (!alertsById || (alert && monitorStatus(alert) === reviewStatus));
-  }));
+      (reviewStatus === 'all' || monitorScoreRecordStatus(row, alertsById) === reviewStatus);
+  }), alertsById);
 }
 
 function openScoreRecordDetail(recordId) {
