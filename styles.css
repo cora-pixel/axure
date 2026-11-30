@@ -445,15 +445,6 @@ main { padding: 20px; }
 [data-alert-monitor] .score-detail-dialog .admin-dialog-actions { flex-wrap: wrap; }
 .monitor-alert-details { overflow-x: auto; }
 .monitor-alert-details table { min-width: 820px; }
-.monitor-volume-table { min-width: 800px; }
-.monitor-volume-table :is(th, td) { text-align: center; }
-.monitor-volume-table th:nth-child(1) { width: 220px; }
-.monitor-volume-table th:nth-child(2) { width: 80px; }
-.monitor-volume-table th:nth-child(3) { width: auto; }
-.monitor-volume-table th:nth-child(4) { width: 112px; }
-.monitor-volume-table th:nth-child(5) { width: 104px; }
-.monitor-volume-table th:nth-child(6) { width: 122px; }
-.monitor-volume-table th:nth-child(7) { width: 96px; }
 .score-record-table { min-width: 2034px; }
 .score-record-table th:nth-child(1) { width: 44px; }
 .score-record-table th:nth-child(2) { width: 82px; }

@@ -1099,46 +1099,6 @@ function removeMonitorEnvironment(row, item, back) {
   });
 }
 
-function previewMonitorReplay(row) {
-  const { common, holds } = monitorMemberState(row);
-  const entities = monitorLoginEntities(row);
-  const ip = entities.find(entity => entity.kind === 'ip');
-  const city = entities.find(entity => entity.kind === 'city');
-  const device = entities.find(entity => entity.kind === 'device');
-  const devices = [...common.values()].filter(entity => entity.kind === 'device');
-  const time = monitorClock();
-  const previous = monitorV2.epoch(row.time);
-  const priorWakeStart = row.inWakeWindow ? previous : null;
-  const inWakeWindow = monitorV2.wakeWindow(previous, time, priorWakeStart) !== null;
-  const riskIp = isRiskEntityValue('ip', row.ip);
-  const riskDevice = isRiskLoginDevice(row);
-  const agentLine = row.agentLine || 'DEMO-01';
-  const rolloutEnabled = loginScoreScope.agentLineIds.includes(agentLine);
-  const result = monitorV2.score({
-    ...row, inWakeWindow, riskIp, riskDevice, rolloutEnabled, deviceValid: Boolean(device),
-    city: city?.value, unfamiliarIp: !ip || !common.has(monitorEntityKey(ip)),
-    unfamiliarCity: !city || !common.has(monitorEntityKey(city)),
-    hasCurrentDevice: devices.some(item => item.channel === device?.channel),
-    deviceMatchesChannel: Boolean(device && common.has(monitorEntityKey(device))),
-    familiarDevice: devices.some(item => item.value === device?.value && item.source !== '注册'),
-    registrationDeviceOnChannel: devices.some(item => item.value === device?.value && item.channel === device?.channel && item.source === '注册'),
-  }, scoringConfig);
-  const rows = entities.map(entity => {
-    const held = holds.get(monitorEntityKey(entity));
-    const whitelist = monitorV2.state.whitelist.includes(row.ip);
-    const risk = entity.kind === 'device' ? riskDevice : riskIp;
-    const canCount = monitorV2.canCount({ wake: inWakeWindow, alerted: result.alerted, held, risk, whitelisted: whitelist && entity.kind !== 'device', time, previousCount: null });
-    const reason = [held ? held.abnormal ? '已确认异常' : '待确认' : '', inWakeWindow ? '休眠唤醒期' : '',
-      result.alerted ? '本次触发告警' : '', risk ? '命中风险名单' : '', whitelist && entity.kind !== 'device' ? 'IP白名单' : ''].filter(Boolean).join('；');
-    return `<tr><td>${monitorEntityNames[entity.kind]}</td><td>${entity.value}</td><td>${canCount ? '可参与累计' : '不累计'}</td><td>${reason || '--'}</td></tr>`;
-  }).join('');
-  openDialog('再次登录试算', `<div class="environment-account"><span>本次试算</span><strong>${result.score} 分 · ${result.alerted ? '进入告警' : rolloutEnabled ? '不告警' : '灰度未开启，只记分'}</strong></div>
-    <p class="detail-help">${result.condition}。试算不写入登录总表或累计次数。</p>
-    <table class="mini-table"><thead><tr><th>类型</th><th>值</th><th>累计资格</th><th>原因</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="admin-dialog-actions"><button class="admin-btn secondary" data-review-back>返回告警明细</button><button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
-  $('[data-review-back]').addEventListener('click', () => openLoginAlertDetail(row.id));
-  $('[data-dialog-cancel]').addEventListener('click', closeDialog);
-}
 function renderMonitorLoginAlerts(rows) {
   const status = $('#loginAlertReviewStatus').value;
   const sorted = rows.filter(row => status === 'all' || status === monitorStatus(row)).sort((a, b) => b.time.localeCompare(a.time));
@@ -1164,57 +1124,22 @@ function renderMonitorLoginAlerts(rows) {
   bindMonitorMemberLinks($('#loginAlertTableBody'), rows);
 }
 
-const monitorHourlyVolumes = [
-  ['2026-11-30 13:00', 'PC', 2160, 70],
-  ['2026-11-30 13:00', 'H5', 118, 105],
-  ['2026-11-30 13:00', 'App', 59, 61],
-  ['2026-11-30 12:00', 'PC', 73, 70],
-  ['2026-11-30 12:00', 'H5', 199, 40],
-  ['2026-11-30 12:00', 'App', 210, 70],
-];
-
-function renderMonitorHourlyVolumes() {
-  const channel = $('#volumeChannelFilter').value;
-  const status = $('#volumeStatusFilter').value;
-  const rows = monitorHourlyVolumes.map(([time, source, count, baseline], index) => {
-    const anomaly = monitorV2.hourly(count, baseline);
-    return { time, source, count, baseline, anomaly, index, status: anomaly ? '量级异常' : '正常' };
-  }).filter(row => (channel === 'all' || row.source === channel) && (status === 'all' || row.status === status));
-  $('#volumeMonitorTableBody').innerHTML = rows.map(row => `<tr><td>${row.time} 起一小时</td><td>${row.source}</td><td>${row.count.toLocaleString('zh-CN')}</td><td>${row.baseline}</td><td>${(row.count / row.baseline).toFixed(1)} 倍</td><td class="${row.anomaly ? 'score-block' : 'score-healthy'}">${row.status}</td><td>${row.anomaly ? `<button class="table-link" data-volume-tg="${row.index}">TG预览</button>` : '--'}</td></tr>`).join('')
-    || '<tr><td colspan="7" class="empty-table-cell">暂无数据</td></tr>';
-  $('#volumeMonitorTotal').textContent = rows.length;
-  $$('[data-volume-tg]').forEach(button => button.addEventListener('click', () => {
-    const [time, source, count, baseline] = monitorHourlyVolumes[button.dataset.volumeTg];
-    openDialog('TG量级告警预览', `<p>【登录量级告警】</p><p>时段：${time} 起一小时<br>渠道：${source}<br>命中S03／S04且IP非常用：${count} 次<br>近7天同期均值：${baseline} 次<br>倍数：${(count / baseline).toFixed(1)} 倍</p><div class="admin-dialog-actions"><button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
-    $('[data-dialog-cancel]').addEventListener('click', closeDialog);
-  }));
-}
-
-function reviewMonitorAlert(row, status) {
-  const normal = status === 'normal';
-  const title = monitorV2.states[status];
-  openDialog(title, `
+function reviewMonitorAlert(row) {
+  openDialog('确认正常', `
     <div class="environment-account"><span>会员／登录时间</span><strong>${row.user}／${formatLoginTime(row.time)}</strong></div>
-    <p class="detail-help">${normal ? '只解除本笔告警的环境标记，并把符合条件的IP和设备纳入常用。风险名单和其他未解除的标记仍优先。' : status === 'abnormal' ? '本笔告警的IP、城市和设备号永久不累计常用；不冻结会员账号。' : '忽略不会解除本笔告警的环境标记。'}</p>
-    <div class="admin-form">${normal ? '<label for="monitorVerifyMethod">核实方式 *</label><select id="monitorVerifyMethod"><option value="">请选择</option><option>联系本人</option><option>核对资料</option></select>' : ''}<label for="monitorReviewNote">备注${normal ? ' *' : ''}</label><textarea id="monitorReviewNote" maxlength="300"></textarea></div>
+    <p class="detail-help">只解除本笔告警的环境标记，并把符合条件的IP和设备纳入常用。风险名单和其他未解除的标记仍优先。</p>
+    <div class="admin-form"><label for="monitorVerifyMethod">核实方式 *</label><select id="monitorVerifyMethod"><option value="">请选择</option><option>联系本人</option><option>核对资料</option></select><label for="monitorReviewNote">备注 *</label><textarea id="monitorReviewNote" maxlength="300"></textarea></div>
     <p class="config-error" id="monitorReviewError" aria-live="polite"></p><div class="admin-dialog-actions"><button class="admin-btn secondary" data-review-back>取消</button><button class="admin-btn" data-save-review>确认</button></div>`);
   $('[data-review-back]').addEventListener('click', () => openLoginAlertDetail(row.id));
   $('[data-save-review]').addEventListener('click', () => {
-    const method = $('#monitorVerifyMethod')?.value || '';
+    const method = $('#monitorVerifyMethod').value;
     const note = $('#monitorReviewNote').value.trim();
-    if (normal && (!method || !note)) { $('#monitorReviewError').textContent = '请选择核实方式并填写备注。'; return; }
-    monitorV2.state.decisions[row.id] = { status, method, note, time: monitorClock(), by: 'Cora' };
+    if (!method || !note) { $('#monitorReviewError').textContent = '请选择核实方式并填写备注。'; return; }
+    monitorV2.state.decisions[row.id] = { status: 'normal', method, note, time: monitorClock(), by: 'Cora' };
     monitorV2.persist();
     renderFilteredLoginAlerts();
     openLoginAlertDetail(row.id);
   });
-}
-
-function previewMonitorAlertTg(row) {
-  openDialog('TG登录告警预览', `<p>【登录评分告警】</p><p>代理线：${row.agentLine || '—'}<br>会员账号：${row.user}<br>登录时间：${formatLoginTime(row.time)}<br>登录渠道：${loginChannel(row)}<br>登录 IP：${row.ip}<br>登录城市：${row.city ?? cityForIp(row.ip)}<br>登录设备号：${row.device === '未获取' ? row.device : '****' + row.device.slice(-4)}<br>本次评分：${row.score} 分<br>扣分判断条件：${monitorHits(row)}</p>
-    <p class="detail-help">TG配置启用且有接收人时，每笔登录告警独立推送，不合并、不按会员限频。原型仅预览。</p><div class="admin-dialog-actions"><button class="admin-btn secondary" data-review-back>返回告警明细</button><button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
-  $('[data-review-back]').addEventListener('click', () => openLoginAlertDetail(row.id));
-  $('[data-dialog-cancel]').addEventListener('click', closeDialog);
 }
 
 function renderLoginAlerts(rows = loginAlertRows) {
@@ -1308,20 +1233,18 @@ function openLoginAlertDetail(alertId) {
   const decision = alertMonitor ? monitorV2.state.decisions[alert.id] : null;
   const reviewSummary = alertMonitor ? `<div class="detail-section"><h3>告警处理</h3><table class="mini-table"><tbody><tr><td>处理状态</td><td>${monitorV2.states[monitorStatus(alert)]}</td><td>环境累计</td><td>${monitorStatus(alert) === 'normal' ? '已解除本笔标记' : monitorStatus(alert) === 'abnormal' ? '永久不累计' : '待确认，不累计'}</td></tr>
     ${decision ? `<tr><td>操作人／时间</td><td>${decision.by}／${monitorV2.format(decision.time)}</td><td>核实方式</td><td>${monitorEscape(decision.method) || '--'}</td></tr><tr><td>备注</td><td colspan="3">${monitorEscape(decision.note) || '--'}</td></tr>` : ''}</tbody></table></div>` : '';
-  const reviewButtons = alertMonitor ? `<button class="admin-btn secondary" data-preview-tg-alert>TG预览</button><button class="admin-btn secondary" data-monitor-replay>再次登录试算</button>
-    ${['pending', 'ignored'].includes(monitorStatus(alert)) ? '<button class="admin-btn secondary" data-review-action="normal">确认正常</button><button class="admin-btn secondary" data-review-action="abnormal">确认异常</button>' : ''}
-    ${monitorStatus(alert) === 'pending' ? '<button class="admin-btn secondary" data-review-action="ignored">忽略</button>' : ''}` : '';
+  const reviewButton = alertMonitor
+    ? `<button class="admin-btn secondary" data-review-action="normal"${['pending', 'ignored'].includes(monitorStatus(alert)) ? '' : ' disabled'}>确认正常</button>`
+    : '';
   openDialog('登录评分告警明细', `
     <div class="detail-summary login-alert-summary"><div><span>会员ID／账号</span><strong>${alert.memberId}／${alert.user}</strong></div><div><span>登录时间</span><strong>${formatLoginTime(alert.time)}</strong></div><div><span>本次评分</span><strong class="${scoreClass(alert.score)}">${alert.score}</strong></div>${verificationStatus}</div>
     <div class="detail-section"><h3>本次登录环境</h3><table class="mini-table"><tbody>${renderLoginEnvironmentRows(alert, '控制结果')}</tbody></table></div>
     <div class="detail-section"><div class="detail-section-head"><h3>本次评分明细</h3><button class="table-link" data-view-user-common>查看用户常用环境</button></div><table class="mini-table"><thead><tr><th>顺序</th><th>规则</th><th>命中内容</th><th>扣分</th></tr></thead><tbody>${breakdownRows}</tbody></table></div>
     ${alertMonitor ? reviewSummary : renderScoreVerificationSection(alert)}
-    <div class="admin-dialog-actions">${reviewButtons}${verifyButton}<button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
+    <div class="admin-dialog-actions">${reviewButton}${verifyButton}<button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
   $('#adminDialog').classList.add('score-detail-dialog');
   $('[data-view-user-common]').addEventListener('click', () => openUserCommonEnvironmentDialog(alert, 'alert'));
-  $$('[data-review-action]').forEach(button => button.addEventListener('click', () => reviewMonitorAlert(alert, button.dataset.reviewAction)));
-  $('[data-preview-tg-alert]')?.addEventListener('click', () => previewMonitorAlertTg(alert));
-  $('[data-monitor-replay]')?.addEventListener('click', () => previewMonitorReplay(alert));
+  $('[data-review-action="normal"]')?.addEventListener('click', () => reviewMonitorAlert(alert));
   if (!readOnlyAlerts) $('[data-alert-verify]').addEventListener('click', () => openLoginAlertVerifyDialog(alert.id));
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
 }
@@ -1905,7 +1828,7 @@ function openRiskTgidConfigDialog() {
       <div class="config-detail-label">配置默认值：</div><input id="riskTgidDefaultInput" value="${riskTgidConfig.defaultValue}" placeholder="未配置站点值时使用">
       <div class="config-detail-label">配置分组：</div><select><option>单值型</option></select>
       <div class="config-detail-label">配置值属性：</div><select><option>字符串</option></select>
-      <div class="config-detail-label">配置描述：</div><textarea disabled>${alertMonitor ? '每笔登录告警独立向启用的TGID推送，不合并、不限频；量级告警单独发送。多个TGID用英文逗号分隔。' : '用于配置用户账号风险评分提醒的Telegram ID。账号分数进入提醒范围时，系统向配置的TGID发送预警消息；多个TGID使用英文逗号分隔。'}</textarea>
+      <div class="config-detail-label">配置描述：</div><textarea disabled>${alertMonitor ? '每笔登录告警独立向启用的TGID推送，不合并、不限频。多个TGID用英文逗号分隔。' : '用于配置用户账号风险评分提醒的Telegram ID。账号分数进入提醒范围时，系统向配置的TGID发送预警消息；多个TGID使用英文逗号分隔。'}</textarea>
       <div class="config-detail-label">是否禁用：</div><label class="config-disabled-check"><input type="checkbox" id="riskTgidDisabled" ${riskTgidConfig.disabled ? 'checked' : ''}>选中禁用</label>
     </div>
     <p class="config-error" id="riskTgidError" aria-live="polite"></p>
@@ -2357,7 +2280,7 @@ $$('.admin-page-tab').forEach(tab => tab.addEventListener('click', () => {
   $$('.admin-tab-panel').forEach(panel => panel.classList.remove('active'));
   $(`#${tab.dataset.adminTab}Panel`).classList.add('active');
   const breadcrumb = $('.admin-breadcrumb span');
-  const breadcrumbTitles = { alerts: '用户登录评分告警报表', records: '用户登录评分告警报表', rules: '用户登录评分告警报表', volume: '登录量级监控' };
+  const breadcrumbTitles = { alerts: '用户登录评分告警报表', records: '用户登录评分告警报表', rules: '用户登录评分告警报表' };
   if (breadcrumb) breadcrumb.textContent = breadcrumbTitles[tab.dataset.adminTab];
 }));
 
@@ -2575,11 +2498,6 @@ if (alertMonitor) {
   $('#loginAlertRule').insertAdjacentHTML('beforeend', Object.entries(monitorV2.names).map(([id, name]) => `<option value="${id}">${id} ${name}</option>`).join(''));
 }
 if ($('#loginAlertTableBody')) renderLoginAlerts();
-if ($('#volumeMonitorTableBody')) {
-  renderMonitorHourlyVolumes();
-  $('#volumeChannelFilter').addEventListener('change', renderMonitorHourlyVolumes);
-  $('#volumeStatusFilter').addEventListener('change', renderMonitorHourlyVolumes);
-}
 if ($('#riskIpListCount')) $('#riskIpListCount').textContent = riskIpRows.length;
 if ($('#riskDeviceListCount')) $('#riskDeviceListCount').textContent = riskDeviceRows.length;
 if ($('#scoreRecordTableBody')) renderScoreRecords();

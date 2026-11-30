@@ -27,7 +27,6 @@
             <button class="admin-page-tab active" data-admin-tab="alerts">登录评分告警<span class="tab-count-badge" id="loginAlertTabBadge" hidden>0</span></button>
             <button class="admin-page-tab" data-admin-tab="records">登录评分总表</button>
             <button class="admin-page-tab" data-admin-tab="rules">评分规则与范围</button>
-            <button class="admin-page-tab" data-admin-tab="volume">登录量级监控</button>
           </nav>
 
           <div class="admin-tab-panel active" id="alertsPanel">
@@ -75,15 +74,6 @@
               </div>
             </div>
             <div class="table-wrap"><table class="admin-table monitor-rule-table"><thead><tr><th>ID</th><th>判断条件</th><th>扣分</th><th>累计方式</th><th>说明</th></tr></thead><tbody id="ruleTableBody"></tbody></table></div>
-          </div>
-          <div class="admin-tab-panel" id="volumePanel">
-            <div class="account-page-head"><div><h1>登录量级监控</h1><p>按端统计每小时命中S03或S04且IP非常用的登录；超过近7天同期均值3倍且每小时至少200次才告警。演示数据。</p></div></div>
-            <div class="filter-bar login-alert-filter">
-              <label><span>渠道</span><select id="volumeChannelFilter"><option value="all">全部</option><option>PC</option><option>H5</option><option>App</option></select></label>
-              <label><span>状态</span><select id="volumeStatusFilter"><option value="all">全部</option><option>量级异常</option><option>正常</option></select></label>
-            </div>
-            <div class="table-wrap"><table class="admin-table monitor-volume-table"><thead><tr><th>统计时段</th><th>渠道</th><th>S03／S04 且IP非常用</th><th>近7天同期均值</th><th>倍数</th><th>状态</th><th>操作</th></tr></thead><tbody id="volumeMonitorTableBody"></tbody></table></div>
-            <div class="table-footer"><span>共 <strong id="volumeMonitorTotal">0</strong> 条小时统计</span></div>
           </div>
           </div>
 
