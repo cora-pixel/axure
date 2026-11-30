@@ -785,26 +785,27 @@ const monitorRuleConditions = {
 
 function monitorRiskRuleDescription(type) {
   const rule = riskAssociationConfig[type];
-  if (rule.disabled) return '本项自动入名单配置已禁用；评分以登录时生效且未加白的名单为准。';
-  const entity = type === 'ip' ? '同一有效公网IP，不分端' : '同一端的同一有效设备号，PC、H5、App分开';
-  const expiry = rule.exitDays === null ? '过期观察天数待配置。'
-    : `滚动${rule.exitDays}天内的去重账号数少于${rule.accounts}个才过期，等于门槛保留。`;
-  return `滚动${rule.days}天内，${entity}，至少${rule.accounts}个不同会员成功使用即入名单；同一会员只算1个。${expiry}`;
+  const match = type === 'ip' ? '命中有效且未加白的风险 IP 时扣分。' : '命中本端有效且未加白的风险设备时扣分。';
+  if (rule.disabled) return `${match}自动入名单已禁用。`;
+  const target = type === 'ip' ? '同一有效公网 IP（不分端）' : '同一端的同一有效设备号';
+  const expiry = rule.exitDays === null ? '退出天数未配置。'
+    : `最近${rule.exitDays}天的会员数少于${rule.accounts}人时退出名单。`;
+  return `${match}最近${rule.days}天有至少${rule.accounts}名不同会员用${target}成功登录时入名单。${expiry}`;
 }
 
 function monitorRuleDescription(id) {
   const { ip, city, device } = commonEnvironmentConfig;
   switch (id) {
     case 'S01':
-      return `${ip.disabled ? '按登录次数认定已禁用。' : `同一会员滚动${ip.days}天内用同一有效IP成功登录至少${ip.count}次，计数间隔至少24小时；普通常用IP满${ip.expiryDays}天未有效使用即过期。`}有效注册IP不按时间过期；风险IP不算常用。`;
+      return `既不是常用 IP，也不是注册 IP 时扣分。${ip.disabled ? '按登录次数认定已禁用。' : `同一会员最近${ip.days}天用同一有效 IP 成功登录至少${ip.count}次（间隔至少24小时）即算常用，满${ip.expiryDays}天未有效使用则过期。`}注册 IP 不过期，风险 IP 不算常用。`;
     case 'S02':
-      return `城市缺失按不常用扣分。常用IP所在城市随该IP有效。${city.disabled ? '按同城次数补充认定已禁用。' : `其他城市滚动${city.days}天内同城成功登录至少${city.count}次，计数间隔至少24小时；可跨IP、跨端。`}`;
+      return `城市未获取或非常用时扣分。常用 IP 的归属城市随该 IP 认定为常用。${city.disabled ? '按同城次数认定已禁用。' : `其他城市最近${city.days}天内成功登录至少${city.count}次也算常用，计数间隔至少24小时，可跨 IP、跨端。`}`;
     case 'S03':
-      return `PC、H5、App分别判断，同端有效注册设备也算常用。命中S03时不判断S04。常用设备认定按基本配置${commonConfigValue(device)}执行。`;
+      return `设备号缺失、无效或不是本端常用设备时扣分，不再判断 S04。PC、H5、App 分开统计；同端注册设备不过期，风险设备不算常用。${device.disabled ? '按登录次数认定已禁用。' : `同一会员最近${device.days}天用同一设备号成功登录至少${device.count}次（间隔至少24小时）即算常用，满${device.expiryDays}天未有效使用则过期。`}`;
     case 'S04':
-      return '只对比本端同一设备号记录的完整设备信息。本次信息或常用记录为空时，不扣S04，也不能据此直评100分。';
+      return '设备号是本端常用设备，但本次与该设备记录的完整信息不同时扣分。任一方缺失时不扣本项，也不能直评100分。';
     case 'S05':
-      return `距上次成功登录满${monitorV2.state.dormantDays}天即触发。从该次登录起${monitorV2.state.wakePenaltyDays}×24小时内命中，到期那一刻不再扣，重复登录不顺延。期间不累计任何常用环境；两个天数在基本配置中分别设置。`;
+      return `距上次成功登录满${monitorV2.state.dormantDays}天即触发。从唤醒登录起${monitorV2.state.wakePenaltyDays}×24小时内扣分，再次登录不顺延，期间不累计常用环境。两项天数在基本配置中分别设置。`;
     case 'S06': return monitorRiskRuleDescription('ip');
     case 'S07': return monitorRiskRuleDescription('device');
     default: return '';
@@ -816,25 +817,25 @@ function renderRules(filter = 'all') {
   const ruleRows = rules.filter(rule => filter === 'all' || rule.category === filter).map(rule => {
     return `
     <tr>
-      <td>${rule.id}</td><td>${alertMonitor ? `<strong>${monitorV2.names[rule.id]}</strong>：` : ''}${(alertMonitor && monitorRuleConditions[rule.id]) || rule.condition}</td>
+      <td>${rule.id}</td><td>${alertMonitor ? `<strong>${monitorV2.names[rule.id]}</strong>` : rule.condition}</td>
       <td class="score-text score-block">${rule.score}</td><td>${alertMonitor && ['S05', 'S06', 'S07'].includes(rule.id) ? '叠加' : rule.mode}</td><td>${alertMonitor ? monitorRuleDescription(rule.id) : rule.desc}</td>
     </tr>`;
   }).join('');
   const commonDeviceRow = alertMonitor && filter === 'all' ? `
     <tr>
-      <td>常用设备直评</td>
-      <td>任一端的常用设备号和同一设备记录里的完整设备信息均匹配；注册设备只在注册端参与</td>
+      <td>S00</td>
+      <td><strong>常用设备跳过验证</strong></td>
       <td class="score-text score-healthy">直接记100分</td>
       <td>风险项优先</td>
-      <td>设备号和设备信息都匹配，且未命中生效的风险IP或风险设备，直接记100分，不再计算其他项；条件显示「${commonDeviceScoreCondition}」。常用设备的统计仍分端。</td>
+      <td>设备号和完整设备信息都匹配同一条常用设备记录，且未命中风险 IP 或风险设备，直接记100分，不再计算其他项。常用设备可跨端匹配，注册设备仅限注册端。</td>
     </tr>` : '';
   const thresholdRow = filter === 'all' ? `
     <tr class="alert-threshold-row">
       <td>告警阈值</td>
-      <td>本次登录评分低于设定分数时进入登录评分告警</td>
+      <td>${alertMonitor ? '<strong>低分告警</strong>' : '本次登录评分低于设定分数时进入登录评分告警'}</td>
       <td class="alert-threshold-score">低于${scoringConfig.alertThreshold}分</td>
       <td>满足即告警</td>
-      <td>${alertMonitor ? `仅范围内的登录参与评分，严格低于${scoringConfig.alertThreshold}分才告警。范围外不评分，不产生评分或告警记录；已保存评分不回算。` : '可在“规则设置”中修改，支持1至100分'}</td>
+      <td>${alertMonitor ? `范围内的登录低于${scoringConfig.alertThreshold}分才告警，等于不告警。范围外不评分，不产生评分或告警记录。已保存的评分不重算。` : '可在“规则设置”中修改，支持1至100分'}</td>
     </tr>` : '';
   body.innerHTML = commonDeviceRow + ruleRows + thresholdRow;
 }
