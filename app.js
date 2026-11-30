@@ -219,12 +219,17 @@ const loginScoreRows = [
 
 if (alertMonitor) {
   const loginKey = row => JSON.stringify([row.memberId, row.time, row.ip, row.device]);
-  const scoreRecordKeys = new Set(loginScoreRows.map(loginKey));
+  const scoreRecordsByKey = new Map(loginScoreRows.map(row => [loginKey(row), row]));
   for (const { id, ...alert } of loginAlertRows) {
     const key = loginKey(alert);
-    if (scoreRecordKeys.has(key)) continue;
-    loginScoreRows.push({ ...alert, id: `SR-${id}`, alerted: true });
-    scoreRecordKeys.add(key);
+    const existing = scoreRecordsByKey.get(key);
+    if (existing) {
+      existing.alertId = id;
+      continue;
+    }
+    const scoreRecord = { ...alert, id: `SR-${id}`, alertId: id, alerted: true };
+    loginScoreRows.push(scoreRecord);
+    scoreRecordsByKey.set(key, scoreRecord);
   }
   // Correct the old demo snapshots that deducted points for missing devices.
   for (const row of [...loginAlertRows, ...loginScoreRows]) {
@@ -1139,6 +1144,7 @@ function reviewMonitorAlert(row, action) {
     }
     monitorV2.recordReview(row.id, { status: action, method, note, time: monitorClock(), by: 'Cora' });
     renderFilteredLoginAlerts();
+    renderFilteredScoreRecords();
     openLoginAlertDetail(row.id);
   });
 }
@@ -1190,6 +1196,21 @@ function updateLoginAlertSelectionState() {
   $('#selectAllLoginAlerts').indeterminate = checked.length > 0 && checked.length < visible.length;
 }
 
+function matchesLoginTimeRange(start, end) {
+  const startTime = start ? new Date(start).getTime() : null;
+  const endTime = end ? new Date(end).getTime() : null;
+  if (startTime === null && endTime === null) return () => true;
+  return row => {
+    const time = new Date(row.time.replace(' ', 'T')).getTime();
+    return (startTime === null || time >= startTime) && (endTime === null || time <= endTime);
+  };
+}
+
+function matchesMonitorRule(row, rule) {
+  return rule === 'all' || ((row.revised || !['S04', 'S05'].includes(rule)) &&
+    row.breakdown.some(([label]) => label.startsWith(rule + ' ')));
+}
+
 function renderFilteredLoginAlerts() {
   const type = $('#loginAlertSearchType').value;
   const keyword = $('#loginAlertKeyword').value.trim().toLowerCase();
@@ -1197,12 +1218,13 @@ function renderFilteredLoginAlerts() {
   const status = $('#loginAlertStatus')?.value ?? 'all';
   const accountStatus = $('#loginAlertAccountStatus').value;
   const rule = $('#loginAlertRule')?.value || 'all';
+  const matchesTime = matchesLoginTimeRange($('#loginAlertLoginStart')?.value, $('#loginAlertLoginEnd')?.value);
   renderLoginAlerts(loginAlertRows.filter(row => {
     const searchable = { memberId: row.memberId, user: row.user, ip: row.ip, device: row.device }[type].toLowerCase();
     return (!keyword || searchable.includes(keyword)) &&
       (tier === 'all' || matchesScoreTier(row.score, tier)) &&
       (status === 'all' || row.status === status) &&
-      (rule === 'all' || ((row.revised || !['S04', 'S05'].includes(rule)) && row.breakdown.some(([label]) => label.startsWith(rule + ' ')))) &&
+      matchesMonitorRule(row, rule) && matchesTime(row) &&
       (accountStatus === 'all' || memberAccountStatus(row.memberId) === accountStatus);
   }));
 }
@@ -1310,15 +1332,14 @@ function renderFilteredScoreRecords() {
   const tier = $('#scoreRecordTier').value;
   const status = $('#scoreRecordStatus')?.value ?? 'all';
   const accountStatus = $('#scoreRecordAccountStatus').value;
-  const remark = $('#scoreRecordRemarkFilter')?.value || 'all';
-  const loginStart = $('#scoreRecordLoginStart').value;
-  const loginEnd = $('#scoreRecordLoginEnd').value;
-  const loginStartTime = loginStart ? new Date(loginStart).getTime() : null;
-  const loginEndTime = loginEnd ? new Date(loginEnd).getTime() : null;
+  const rule = $('#scoreRecordRule')?.value || 'all';
+  const reviewStatus = $('#scoreRecordReviewStatus')?.value || 'all';
+  const alertsById = reviewStatus === 'all' ? null : new Map(loginAlertRows.map(row => [row.id, row]));
+  const matchesTime = matchesLoginTimeRange($('#scoreRecordLoginStart').value, $('#scoreRecordLoginEnd').value);
   renderScoreRecords(loginScoreRows.filter(row => {
     const searchable = { memberId: row.memberId, user: row.user, ip: row.ip, device: row.device }[type].toLowerCase();
     const displayStatus = row.disposition === '无需处置' ? '正常' : row.disposition;
-    const rowLoginTime = new Date(row.time.replace(' ', 'T')).getTime();
+    const alert = alertsById?.get(row.alertId || row.id);
     const matchesKeyword = scoreRecordRiskScope
       ? searchable === keyword && (!scoreRecordRiskScope.channel || loginChannel(row) === scoreRecordRiskScope.channel)
       : !keyword || searchable.includes(keyword);
@@ -1326,9 +1347,8 @@ function renderFilteredScoreRecords() {
       (tier === 'all' || matchesScoreTier(row.score, tier)) &&
       (status === 'all' || displayStatus === status) &&
       (accountStatus === 'all' || memberAccountStatus(row.memberId) === accountStatus) &&
-      (remark === 'all' || monitorScoreRemark(row) === '常用设备、陌生环境') &&
-      (loginStartTime === null || rowLoginTime >= loginStartTime) &&
-      (loginEndTime === null || rowLoginTime <= loginEndTime);
+      matchesMonitorRule(row, rule) && matchesTime(row) &&
+      (!alertsById || (alert && monitorStatus(alert) === reviewStatus));
   }));
 }
 
@@ -1606,8 +1626,11 @@ function openRiskListDialog(type) {
     $('#scoreRecordKeyword').placeholder = button.dataset.viewRiskRecords === 'ip' ? '输入登录IP' : '输入登录设备号';
     $('#scoreRecordTier').value = 'all';
     if ($('#scoreRecordStatus')) $('#scoreRecordStatus').value = 'all';
-    if (alertMonitor) $('#scoreRecordAccountStatus').value = 'all';
-    if (alertMonitor) $('#scoreRecordRemarkFilter').value = 'all';
+    if (alertMonitor) {
+      $('#scoreRecordAccountStatus').value = 'all';
+      $('#scoreRecordRule').value = 'all';
+      $('#scoreRecordReviewStatus').value = 'all';
+    }
     $('#scoreRecordLoginStart').value = '';
     $('#scoreRecordLoginEnd').value = '';
     if (alertMonitor) setScoreRecordRiskScope({ channel: button.dataset.riskChannel });
@@ -2501,6 +2524,8 @@ if ($('#loginAlertResetBtn')) $('#loginAlertResetBtn').addEventListener('click',
   if (alertMonitor) {
     $('#loginAlertRule').value = 'all';
     $('#loginAlertReviewStatus').value = 'all';
+    $('#loginAlertLoginStart').value = '';
+    $('#loginAlertLoginEnd').value = '';
   }
   renderLoginAlerts();
 });
@@ -2525,7 +2550,10 @@ if ($('#scoreRecordResetBtn')) $('#scoreRecordResetBtn').addEventListener('click
   $('#scoreRecordTier').value = 'all';
   if ($('#scoreRecordStatus')) $('#scoreRecordStatus').value = 'all';
   $('#scoreRecordAccountStatus').value = 'all';
-  if (alertMonitor) $('#scoreRecordRemarkFilter').value = 'all';
+  if (alertMonitor) {
+    $('#scoreRecordRule').value = 'all';
+    $('#scoreRecordReviewStatus').value = 'all';
+  }
   $('#scoreRecordLoginStart').value = '';
   $('#scoreRecordLoginEnd').value = '';
   renderScoreRecords();
@@ -2536,7 +2564,9 @@ if ($('#ruleTableBody')) { syncRulesFromConfig(); renderRules(); }
 if ($('#bandGrid')) renderBands();
 if ($('#pendingTableBody')) { updateRiskQuickCounts(); updateScoreTierSummary(); renderFilteredPending(); }
 if (alertMonitor) {
-  $('#loginAlertRule').insertAdjacentHTML('beforeend', Object.entries(monitorV2.names).map(([id, name]) => `<option value="${id}">${id} ${name}</option>`).join(''));
+  const ruleOptions = Object.entries(monitorV2.names).map(([id, name]) => `<option value="${id}">${id} ${name}</option>`).join('');
+  $('#loginAlertRule').insertAdjacentHTML('beforeend', ruleOptions);
+  $('#scoreRecordRule').insertAdjacentHTML('beforeend', ruleOptions);
 }
 if ($('#loginAlertTableBody')) renderLoginAlerts();
 if ($('#riskIpListCount')) $('#riskIpListCount').textContent = riskIpRows.length;
