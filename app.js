@@ -30,6 +30,16 @@ const riskTgidConfig = {
 };
 
 const alertMonitor = document.body.hasAttribute('data-alert-monitor');
+const monitorLaunchRules = {
+  S08: ['首次使用新端及新设备，且IP不常用', '评分前确认该端无登录记录，其他端已有可用常用设备，本次设备号有效且不匹配常用设备。历史不足以确认首登时不触发。'],
+  S09: ['老账号所有端均无可用常用设备，且IP不常用', '检查PC、H5、App全部渠道。老账号认定口径待确认，原型使用演示标记；与S08不会同时触发。'],
+};
+if (alertMonitor) {
+  Object.assign(scoringConfig, { firstChannelScore: 40, dormantAccountScore: 30 });
+  for (const [id, [condition, desc]] of Object.entries(monitorLaunchRules)) {
+    rules.push({ id, category: '设备环境', condition, score: '', mode: '命中即扣分', desc, enabled: true });
+  }
+}
 const monitorConfigKey = 'cora001b-monitor.environmentConfig';
 const commonConfigDefaults = alertMonitor ? {
   ip: { days: 30, count: 2, expiryDays: 90, disabled: false },
@@ -282,6 +292,7 @@ function cityForIp(ip) {
 
 function deviceInfoForDevice(device) {
   if (!device || device === '未获取') return '未获取';
+  if (device.startsWith('iphone-app-')) return 'iOS 18 / App';
   if (device.includes('iOS')) return 'iOS 18 / Safari / H5';
   if (device.includes('Android')) return 'Android 15 / Chrome 130 / H5';
   if (device.includes('Web-H5')) return 'Windows 11 / Chrome 130 / H5';
@@ -289,7 +300,7 @@ function deviceInfoForDevice(device) {
 }
 
 function loginEnvironmentProfile(row) {
-  const city = cityForIp(row.ip);
+  const city = row.city ?? cityForIp(row.ip);
   const commonCities = alertMonitor
     ? commonEnvironmentForRow(row).commonCities.map(item => item.city).join('、') || '暂无常用城市'
     : row.condition.includes('城市不常用') ? '上海市、杭州市' : city;
@@ -346,6 +357,18 @@ const commonEnvironmentByMember = {
     ips: [['118.31.22.23', '8', '2026-11-18 11:45', '阈值命中']],
     devices: [['Win10-Chrome-COMMON23', '8', '2026-11-18 11:45', '阈值命中']],
   },
+  '2861031': {
+    ips: [['198.51.100.11', '8', '2026-11-18 11:45', '阈值命中']],
+    devices: [['iphone-app-COMMON31', '8', '2026-11-18 11:45', '阈值命中']],
+  },
+  '2861032': {
+    ips: [['198.51.100.12', '6', '2026-11-18 11:45', '阈值命中']],
+    devices: [],
+  },
+  '2861033': {
+    ips: [['198.51.100.13', '8', '2026-11-18 11:45', '阈值命中']],
+    devices: [['Win10-Chrome-COMMON33', '8', '2026-11-18 11:45', '阈值命中']],
+  },
 };
 
 const commonEnvironmentDisplayByUser = {
@@ -375,6 +398,28 @@ function scoreMonitorCommonDevice(row, eligibleDevices) {
   return { score: 100, condition: commonDeviceScoreCondition, alerted: false, breakdown: [] };
 }
 
+function scoreMonitorLaunchLogin(row, settings = scoringConfig) {
+  const familiar = scoreMonitorCommonDevice(row, row.familiarDevice ? [row.device] : []);
+  if (familiar) return familiar;
+  const reasons = [];
+  const add = (rule, label, reason, score) => reasons.push([rule + ' ' + label, reason, `-${score}`]);
+  const cityMissing = !row.city || row.city === '未获取' || row.city === '未知';
+  if (row.unfamiliarIp) add('S01', 'IP', 'IP不常用', settings.ipScore);
+  if (cityMissing || row.unfamiliarCity) add('S02', '城市', cityMissing ? '城市缺失' : '城市不常用', settings.cityScore);
+  if (row.hasCurrentDevice && row.deviceValid && !row.familiarDevice) add('S03', '设备号', '设备号不常用', settings.deviceIdScore);
+  if (row.riskIp) add('S06', '风险IP', '命中风险IP', settings.riskIpScore);
+  if (row.riskDevice) add('S07', '风险设备', '命中风险设备', settings.riskDeviceScore);
+  if (row.unfamiliarIp && !row.hasCurrentDevice) {
+    if (row.hasOtherDevice && row.firstInChannel && row.deviceValid && !row.familiarDevice) {
+      add('S08', '新端登录', '新端首次使用新设备且IP不常用', settings.firstChannelScore);
+    } else if (!row.hasOtherDevice && row.olderAccount) {
+      add('S09', '老账号无常用设备', '老账号各端无可用常用设备且IP不常用', settings.dormantAccountScore);
+    }
+  }
+  const score = Math.max(0, 100 + reasons.reduce((total, [, , deduction]) => total + Number(deduction), 0));
+  return { score, condition: reasons.map(([, reason]) => reason).join('；') || '无扣分条件', alerted: score < settings.alertThreshold, breakdown: reasons };
+}
+
 if (alertMonitor) {
   // The sample uses the baseline and risk flags at login time.
   const registeredDevice = commonEnvironmentByMember['2795074'].registration.device;
@@ -392,6 +437,19 @@ if (alertMonitor) {
     condition: 'IP不常用；城市不常用',
     breakdown: [['S01 IP', 'IP不常用', '-5'], ['S02 城市', '城市不常用', '-10']],
   });
+  const launchSamples = [
+    { id: 'launch-s09-a', memberId: '2861030', user: 'dormantdemo@h8', time: '2026-11-30 13:12:00', ip: '192.0.2.30', city: '未获取', olderAccount: true },
+    { id: 'launch-s09-b', memberId: '2861030', user: 'dormantdemo@h8', time: '2026-11-30 13:19:00', ip: '192.0.2.31', city: '未获取', olderAccount: true },
+    { id: 'launch-s08', memberId: '2861031', user: 'newchanneldemo@h8', time: '2026-11-30 13:10:00', ip: '198.51.100.31', city: '北京市', hasOtherDevice: true, firstInChannel: true },
+    { id: 'launch-s09-pass', memberId: '2861032', user: 'returningdemo@h8', time: '2026-11-30 13:08:00', ip: '198.51.100.32', city: '北京市', olderAccount: true },
+    { id: 'launch-60', memberId: '2861033', user: 'threshold60demo@h8', time: '2026-11-30 13:05:00', ip: '203.0.113.33', city: '深圳市', unfamiliarCity: true, hasCurrentDevice: true },
+  ];
+  for (const scenario of launchSamples) {
+    const row = { channel: 'PC', deviceValid: true, unfamiliarIp: true, device: `Win10-Chrome-DEMO-${scenario.id}`, ...scenario };
+    const record = { ...row, ...scoreMonitorLaunchLogin(row) };
+    loginScoreRows.push(record);
+    if (record.alerted) loginAlertRows.push(record);
+  }
 }
 
 function fallbackCommonDevice(row) {
@@ -437,7 +495,7 @@ function commonEnvironmentForRow(row) {
     devices: displayDevices, deviceInfos: displayDeviceInfos, registration: stored.registration };
 }
 
-function openUserCommonEnvironmentDialog(row, source) {
+function openUserCommonEnvironmentDialog(row, source, alertGroup = null) {
   const environment = commonEnvironmentForRow(row);
   const registrationTag = (type, value, label) => alertMonitor && environment.registration?.[type] === value
     ? ` <span class="common-registration-label" title="不按时间过期；命中生效风险名单时不算常用">${label}（永久常用）</span>` : '';
@@ -455,7 +513,7 @@ function openUserCommonEnvironmentDialog(row, source) {
     <div class="detail-section"><h3>设备维度</h3><table class="mini-table"><thead><tr><th>序号</th><th>常用设备号</th><th>对应设备信息</th></tr></thead><tbody>${deviceRows || '<tr><td colspan="3">暂无常用设备</td></tr>'}</tbody></table></div>
     <div class="admin-dialog-actions"><button class="admin-btn secondary" data-back-score-detail>返回评分明细</button><button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
   $('[data-back-score-detail]').addEventListener('click', () => {
-    if (source === 'alert') openLoginAlertDetail(row.id);
+    if (source === 'alert') openLoginAlertDetail(row.id, alertGroup);
     else openScoreRecordDetail(row.id);
   });
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
@@ -751,6 +809,7 @@ function updateScoreUI() {
 }
 
 const monitorRuleConditions = {
+  S02: '当前城市不属于会员常用地，或IP归属城市缺失',
   S03: '本端有常用设备，且当前有效设备号不匹配',
   S04: '本端有可比的完整设备信息，且本次采集值不匹配',
   S06: '当前IP命中生效且未加白的风险IP名单',
@@ -772,33 +831,36 @@ function monitorRuleDescription(id) {
     case 'S01':
       return `${ip.disabled ? '按登录次数认定已禁用。' : `同一会员滚动${ip.days}天内用同一有效IP成功登录至少${ip.count}次，计数间隔至少24小时；普通常用IP满${ip.expiryDays}天未有效使用即过期。`}有效注册IP不按时间过期；风险IP不算常用。`;
     case 'S02':
-      return `仍可用的常用IP所在城市直接认定，并随该IP有效。${city.disabled ? '按同城次数补充认定已禁用。' : `其他城市滚动${city.days}天内同城成功登录至少${city.count}次，计数间隔至少24小时；可跨IP、跨端，风险IP登录不计。同城达标的常用地满${city.expiryDays}天未有效使用即过期。`}`;
+      return `城市缺失按不常用扣分。仍可用的常用IP所在城市直接认定，并随该IP有效。${city.disabled ? '按同城次数补充认定已禁用。' : `其他城市滚动${city.days}天内同城成功登录至少${city.count}次，计数间隔至少24小时；可跨IP、跨端，风险IP登录不计。同城达标的常用地满${city.expiryDays}天未有效使用即过期。`}`;
     case 'S03':
       return `PC、H5、App分开。${device.disabled ? '按登录次数认定已禁用。' : `同端同一有效设备号滚动${device.days}天内成功登录至少${device.count}次，计数间隔至少24小时；普通常用设备满${device.expiryDays}天未有效使用即过期。`}有效注册设备只在注册端认定，不按时间过期；风险设备不算常用。本端没有可用常用设备不扣此项；未获取设备号时，设备两项均不扣分。`;
     case 'S04':
-      return '只和同端常用设备的完整设备信息比较，不单独累计次数。无可比常用设备、未获取设备号或未采集完整设备信息时，不扣此项，也不记为匹配。';
+      return '首版不参与评分。将来启用时，S04不与S03叠加。';
     case 'S05':
-      return '仅检查适用的Web构建版本：未上报或不是当前最新打包版本时扣分。构建版本不用于识别设备。';
+      return '首版不参与评分，已保存的历史示例保留原扣分。';
     case 'S06': return monitorRiskRuleDescription('ip');
     case 'S07': return monitorRiskRuleDescription('device');
-    default: return '';
+    default: return monitorLaunchRules[id]?.[1] || '';
   }
 }
 
 function renderRules(filter = 'all') {
   const body = $('#ruleTableBody');
-  const ruleRows = rules.filter(rule => filter === 'all' || rule.category === filter).map(rule => `
+  const ruleRows = rules.filter(rule => filter === 'all' || rule.category === filter).map(rule => {
+    const launchInactive = alertMonitor && ['S04', 'S05'].includes(rule.id);
+    return `
     <tr>
       <td>${rule.id}</td><td>${(alertMonitor && monitorRuleConditions[rule.id]) || rule.condition}</td>
-      <td class="score-text score-block">${rule.score}</td><td>${rule.mode}</td><td>${alertMonitor ? monitorRuleDescription(rule.id) : rule.desc}</td>
-    </tr>`).join('');
+      <td class="score-text ${launchInactive ? '' : 'score-block'}">${launchInactive ? '—' : rule.score}</td><td>${launchInactive ? '首版停用' : rule.mode}</td><td>${alertMonitor ? monitorRuleDescription(rule.id) : rule.desc}</td>
+    </tr>`;
+  }).join('');
   const commonDeviceRow = alertMonitor && filter === 'all' ? `
     <tr>
       <td>常用设备直评</td>
       <td>本次有效设备号与该会员已生效的常用设备号完全一致，不限端</td>
       <td class="score-text score-healthy">直接记100分</td>
       <td>风险项优先</td>
-      <td>未命中生效且未加白的风险IP或风险设备时，不再扣S01至S05；扣分判断条件显示「${commonDeviceScoreCondition}」。常用设备的统计仍分端。</td>
+      <td>未命中生效且未加白的风险IP或风险设备时，直接记100分，不再扣其他一般项；条件显示「${commonDeviceScoreCondition}」。常用设备的统计仍分端。</td>
     </tr>` : '';
   const thresholdRow = filter === 'all' ? `
     <tr class="alert-threshold-row">
@@ -936,7 +998,88 @@ function renderAccountStatus(memberId) {
   return `<span class="account-status ${status === '冻结' ? 'frozen' : 'normal'}">${status}</span>`;
 }
 
+function groupMonitorLoginAlerts(rows) {
+  const groups = new Map();
+  for (const row of [...rows].sort((a, b) => b.time.localeCompare(a.time))) {
+    const date = row.time.slice(0, 10);
+    const key = `${row.memberId}/${date}`;
+    if (!groups.has(key)) groups.set(key, { key, date, rows: [] });
+    groups.get(key).rows.push(row);
+  }
+  return [...groups.values()];
+}
+
+function summarizeMonitorAlertGroup(group) {
+  const latest = group.rows[0];
+  const lowest = Math.min(...group.rows.map(row => row.score));
+  const reasons = [...new Set(group.rows.flatMap(row => row.condition.split('；')))].join('；');
+  const remarks = [...new Set(group.rows.map(monitorScoreRemark).filter(remark => remark !== '--'))].join('；') || '--';
+  return { latest, lowest, reasons, remarks };
+}
+
+function renderMonitorLoginAlerts(rows) {
+  const groups = groupMonitorLoginAlerts(rows);
+  const fullGroups = new Map(groupMonitorLoginAlerts(loginAlertRows).map(group => [group.key, group]));
+  $('#loginAlertTableBody').innerHTML = groups.map(group => {
+    const { latest, lowest, reasons, remarks } = summarizeMonitorAlertGroup(group);
+    return `<tr><td>${latest.memberId}</td><td>${latest.user}</td><td>${group.date}</td><td>${formatLoginTime(latest.time)}</td><td>${group.rows.length}</td><td class="score-text ${scoreClass(lowest)}">${lowest}</td><td class="score-condition">${reasons}</td><td>${renderAccountStatus(latest.memberId)}</td><td class="score-remark">${remarks}</td><td><button class="table-link" data-monitor-alert-group="${group.key}">告警明细</button></td></tr>`;
+  }).join('') || '<tr><td colspan="10" class="empty-table-cell">暂无数据</td></tr>';
+  $('#loginAlertTotal').textContent = groups.length;
+  $('#loginAlertRecordTotal').textContent = rows.length;
+  for (const id of ['loginAlertTabBadge', 'accountAlertBadge']) {
+    const badge = $(`#${id}`);
+    badge.textContent = fullGroups.size;
+    badge.hidden = fullGroups.size === 0;
+  }
+  $$('[data-monitor-alert-group]').forEach(button => button.addEventListener('click', () => {
+    openMonitorAlertGroup(fullGroups.get(button.dataset.monitorAlertGroup));
+  }));
+}
+
+const monitorHourlyVolumes = [
+  ['2026-11-30 13:00', 'PC', 2160, 70, true],
+  ['2026-11-30 13:00', 'H5', 118, 105, false],
+  ['2026-11-30 13:00', 'App', 59, 61, false],
+  ['2026-11-30 12:00', 'PC', 73, 70, false],
+];
+
+function renderMonitorHourlyVolumes() {
+  const channel = $('#volumeChannelFilter').value;
+  const status = $('#volumeStatusFilter').value;
+  const rows = monitorHourlyVolumes.map(([time, source, count, baseline, anomaly]) => ({
+    time, source, count, baseline, anomaly, status: anomaly ? '量级异常' : '正常',
+  })).filter(row => (channel === 'all' || row.source === channel) && (status === 'all' || row.status === status));
+  $('#volumeMonitorTableBody').innerHTML = rows.map(row => `<tr><td>${row.time} 起一小时</td><td>${row.source}</td><td>${row.count.toLocaleString('zh-CN')}</td><td>${row.baseline}</td><td>${(row.count / row.baseline).toFixed(1)} 倍</td><td class="${row.anomaly ? 'score-block' : 'score-healthy'}">${row.status}</td></tr>`).join('')
+    || '<tr><td colspan="6" class="empty-table-cell">暂无数据</td></tr>';
+  $('#volumeMonitorTotal').textContent = rows.length;
+}
+
+function openMonitorAlertGroup(group) {
+  const { latest, lowest, reasons } = summarizeMonitorAlertGroup(group);
+  const records = group.rows.map(row => `<tr><td>${formatLoginTime(row.time)}</td><td>${loginChannel(row)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-detail-value' : ''}">${row.ip}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-detail-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td>${row.condition}</td><td>${monitorScoreRemark(row)}</td><td><button class="table-link" data-login-alert-detail="${row.id}">评分明细</button></td></tr>`).join('');
+  openDialog('会员当日告警明细', `
+    <div class="detail-summary login-alert-summary"><div><span>会员ID／账号</span><strong>${latest.memberId}／${latest.user}</strong></div><div><span>告警日期</span><strong>${group.date}</strong></div><div><span>告警笔数／最低评分</span><strong>${group.rows.length} 笔／${lowest} 分</strong></div></div>
+    <div class="detail-section"><div class="detail-section-head"><h3>当天全部告警</h3><button class="table-link" data-preview-tg-alert>TG汇总预览</button></div><div class="monitor-alert-details"><table class="mini-table"><thead><tr><th>登录时间</th><th>渠道</th><th>登录IP</th><th>设备号</th><th>评分</th><th>扣分判断条件</th><th>备注</th><th>操作</th></tr></thead><tbody>${records}</tbody></table></div></div>
+    <div class="admin-dialog-actions"><button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
+  $('#adminDialog').classList.add('score-detail-dialog');
+  $$('[data-login-alert-detail]').forEach(button => button.addEventListener('click', () => openLoginAlertDetail(button.dataset.loginAlertDetail, group)));
+  $('[data-preview-tg-alert]').addEventListener('click', () => {
+    openDialog('TG告警汇总预览', `
+      <div class="detail-section"><table class="mini-table"><tbody>
+        <tr><td colspan="2"><strong>【登录评分告警汇总】</strong></td></tr>
+        <tr><td>会员账号</td><td>${latest.user}</td></tr><tr><td>告警日期</td><td>${group.date}</td></tr>
+        <tr><td>告警笔数</td><td>${group.rows.length}</td></tr><tr><td>最低评分</td><td>${lowest} 分</td></tr>
+        <tr><td>最近告警时间</td><td>${formatLoginTime(latest.time)}</td></tr><tr><td>命中原因</td><td>${reasons}</td></tr>
+      </tbody></table></div><p class="detail-help">同一会员同一天合并为一条汇总。原型仅预览，不发送 TG。</p>
+      <div class="admin-dialog-actions"><button class="admin-btn secondary" data-back-alert-group>返回告警明细</button><button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
+    $('[data-back-alert-group]').addEventListener('click', () => openMonitorAlertGroup(group));
+    $('[data-dialog-cancel]').addEventListener('click', closeDialog);
+  });
+  $('[data-dialog-cancel]').addEventListener('click', closeDialog);
+}
+
 function renderLoginAlerts(rows = loginAlertRows) {
+  if (alertMonitor) return renderMonitorLoginAlerts(rows);
   const sortedRows = [...rows].sort((a, b) => b.time.localeCompare(a.time));
   $('#loginAlertTableBody').innerHTML = sortedRows.map(row => {
     const selectCell = readOnlyAlerts ? '' : `<td><input type="checkbox" class="login-alert-select" data-alert-id="${row.id}" aria-label="选择${row.user}的登录告警"></td>`;
@@ -1012,10 +1155,11 @@ function renderBreakdownRule(record, ruleName) {
 
 function renderBreakdownCondition(ruleName, fallback) {
   const ruleId = ruleName.split(' ')[0];
+  if (alertMonitor && (monitorLaunchRules[ruleId] || (ruleId === 'S02' && fallback === '城市缺失'))) return fallback;
   return rules.find(rule => rule.id === ruleId)?.condition || fallback;
 }
 
-function openLoginAlertDetail(alertId) {
+function openLoginAlertDetail(alertId, alertGroup = null) {
   const alert = loginAlertRows.find(item => item.id === alertId);
   const verifyButton = readOnlyAlerts ? '' : `<button class="admin-btn secondary" data-alert-verify="${alert.id}">手动验证</button>`;
   const verificationStatus = readOnlyAlerts ? '' : `<div><span>验证状态</span><strong class="alert-record-status ${alert.status === '验证失败' ? 'failed' : alert.status === '验证通过' ? 'closed' : 'pending'}">${alert.status}</strong></div>`;
@@ -1025,9 +1169,10 @@ function openLoginAlertDetail(alertId) {
     <div class="detail-section"><h3>本次登录环境</h3><table class="mini-table"><tbody>${renderLoginEnvironmentRows(alert, '控制结果')}</tbody></table></div>
     <div class="detail-section"><div class="detail-section-head"><h3>本次评分明细</h3><button class="table-link" data-view-user-common>查看用户常用环境</button></div><table class="mini-table"><thead><tr><th>顺序</th><th>规则</th><th>命中内容</th><th>扣分</th></tr></thead><tbody>${breakdownRows}</tbody></table></div>
     ${alertMonitor ? '' : renderScoreVerificationSection(alert)}
-    <div class="admin-dialog-actions">${verifyButton}<button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
+    <div class="admin-dialog-actions">${alertGroup ? '<button class="admin-btn secondary" data-back-alert-group>返回告警明细</button>' : ''}${verifyButton}<button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
   $('#adminDialog').classList.add('score-detail-dialog');
-  $('[data-view-user-common]').addEventListener('click', () => openUserCommonEnvironmentDialog(alert, 'alert'));
+  $('[data-view-user-common]').addEventListener('click', () => openUserCommonEnvironmentDialog(alert, 'alert', alertGroup));
+  if (alertGroup) $('[data-back-alert-group]').addEventListener('click', () => openMonitorAlertGroup(alertGroup));
   if (!readOnlyAlerts) $('[data-alert-verify]').addEventListener('click', () => openLoginAlertVerifyDialog(alert.id));
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
 }
@@ -1404,6 +1549,10 @@ function syncRulesFromConfig() {
   update('S05', { score: `-${scoringConfig.webVersionScore}` });
   update('S06', { score: `-${scoringConfig.riskIpScore}` });
   update('S07', { score: `-${scoringConfig.riskDeviceScore}` });
+  if (alertMonitor) {
+    update('S08', { score: `-${scoringConfig.firstChannelScore}` });
+    update('S09', { score: `-${scoringConfig.dormantAccountScore}` });
+  }
 }
 
 function configNumber(key, label = '', suffix = '') {
@@ -1418,10 +1567,12 @@ function openScoringSettingsDialog() {
       ${row('S01', 'IP不常用', '当前IP不属于会员常用IP', configNumber('ipScore'))}
       ${row('S02', '城市不常用', '当前IP归属城市不属于会员常用城市', configNumber('cityScore'))}
       ${row('S03', '设备号不常用', '当前设备号不属于会员常用设备号', configNumber('deviceIdScore'))}
-      ${row('S04', '设备信息不匹配', '当前设备信息无法匹配历史设备信息', configNumber('deviceInfoScore'))}
-      ${row('S05', 'Web号异常', 'Web号缺失或不是当前最新打包版本', configNumber('webVersionScore'))}
+      ${row('S04', '设备信息不匹配', '当前设备信息无法匹配历史设备信息', alertMonitor ? '首版停用' : configNumber('deviceInfoScore'))}
+      ${row('S05', 'Web号异常', 'Web号缺失或不是当前最新打包版本', alertMonitor ? '首版停用' : configNumber('webVersionScore'))}
       ${row('S06', '命中风险IP', '当前IP存在于风险IP名单', configNumber('riskIpScore'))}
       ${row('S07', '命中风险设备', '当前设备存在于风险设备名单', configNumber('riskDeviceScore'))}
+      ${alertMonitor ? row('S08', '新端登录', monitorLaunchRules.S08[0], configNumber('firstChannelScore')) : ''}
+      ${alertMonitor ? row('S09', '老账号无常用设备', monitorLaunchRules.S09[0], configNumber('dormantAccountScore')) : ''}
       ${row('告警阈值', '进入告警', '本次登录评分低于设定分数时进入登录评分告警', configNumber('alertThreshold', '低于', '分'))}
     </tbody></table></div>
     <p class="config-error" id="configError" aria-live="polite"></p>
@@ -1979,7 +2130,7 @@ $$('.admin-page-tab').forEach(tab => tab.addEventListener('click', () => {
   $$('.admin-tab-panel').forEach(panel => panel.classList.remove('active'));
   $(`#${tab.dataset.adminTab}Panel`).classList.add('active');
   const breadcrumb = $('.admin-breadcrumb span');
-  const breadcrumbTitles = { alerts: '用户登录评分告警报表', records: '用户登录评分告警报表', rules: '用户登录评分告警报表' };
+  const breadcrumbTitles = { alerts: '用户登录评分告警报表', records: '用户登录评分告警报表', rules: '用户登录评分告警报表', volume: '登录量级监控' };
   if (breadcrumb) breadcrumb.textContent = breadcrumbTitles[tab.dataset.adminTab];
 }));
 
@@ -2187,6 +2338,11 @@ if ($('#ruleTableBody')) { syncRulesFromConfig(); renderRules(); }
 if ($('#bandGrid')) renderBands();
 if ($('#pendingTableBody')) { updateRiskQuickCounts(); updateScoreTierSummary(); renderFilteredPending(); }
 if ($('#loginAlertTableBody')) renderLoginAlerts();
+if ($('#volumeMonitorTableBody')) {
+  renderMonitorHourlyVolumes();
+  $('#volumeChannelFilter').addEventListener('change', renderMonitorHourlyVolumes);
+  $('#volumeStatusFilter').addEventListener('change', renderMonitorHourlyVolumes);
+}
 if ($('#riskIpListCount')) $('#riskIpListCount').textContent = riskIpRows.length;
 if ($('#riskDeviceListCount')) $('#riskDeviceListCount').textContent = riskDeviceRows.length;
 if ($('#scoreRecordTableBody')) renderScoreRecords();

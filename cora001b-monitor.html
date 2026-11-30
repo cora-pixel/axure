@@ -27,18 +27,19 @@
             <button class="admin-page-tab active" data-admin-tab="alerts">登录评分告警<span class="tab-count-badge" id="loginAlertTabBadge" hidden>0</span></button>
             <button class="admin-page-tab" data-admin-tab="records">登录评分总表</button>
             <button class="admin-page-tab" data-admin-tab="rules">评分规则与范围</button>
+            <button class="admin-page-tab" data-admin-tab="volume">登录量级监控</button>
           </nav>
 
           <div class="admin-tab-panel active" id="alertsPanel">
-            <div class="account-page-head"><div><h1>登录评分告警</h1><p>展示低于告警阈值的登录记录</p></div></div>
+            <div class="account-page-head"><div><h1>登录评分告警</h1><p>低于告警阈值的登录，按会员和日期合并</p></div></div>
             <div class="filter-bar login-alert-filter">
               <label><select id="loginAlertSearchType" aria-label="告警查询字段"><option value="memberId">会员ID</option><option value="user">会员账号</option><option value="ip">登录IP</option><option value="device">登录设备</option></select><input id="loginAlertKeyword" placeholder="输入会员ID"></label>
               <label><span>分数档位</span><select id="loginAlertScoreTier"><option value="all">全部告警分数</option><option value="40-59">40至59分</option><option value="20-39">20至39分</option><option value="0-19">0至19分</option></select></label>
               <label><span>账号状态</span><select id="loginAlertAccountStatus"><option value="all">全部</option><option value="正常">正常</option><option value="冻结">冻结</option></select></label>
               <button class="admin-btn secondary" id="loginAlertSearchBtn">查询</button><button class="link-btn" id="loginAlertResetBtn">重置</button>
             </div>
-            <div class="table-wrap"><table class="admin-table login-alert-table"><thead><tr><th>会员ID</th><th>会员账号</th><th>登录时间</th><th>登录IP</th><th>登录设备</th><th>本次评分</th><th>扣分判断条件</th><th>账号状态</th><th>备注</th><th>操作</th></tr></thead><tbody id="loginAlertTableBody"></tbody></table></div>
-            <div class="table-footer"><span>共 <strong id="loginAlertTotal">0</strong> 条告警记录</span></div>
+            <div class="table-wrap"><table class="admin-table login-alert-table monitor-alert-group-table"><thead><tr><th>会员ID</th><th>会员账号</th><th>告警日期</th><th>最近告警时间</th><th>告警笔数</th><th>最低评分</th><th>扣分判断条件</th><th>账号状态</th><th>备注</th><th>操作</th></tr></thead><tbody id="loginAlertTableBody"></tbody></table></div>
+            <div class="table-footer"><span>共 <strong id="loginAlertTotal">0</strong> 组告警，<strong id="loginAlertRecordTotal">0</strong> 笔登录</span></div>
           </div>
 
           <div class="admin-tab-panel" id="recordsPanel">
@@ -69,6 +70,15 @@
               </div>
             </div>
             <div class="table-wrap"><table class="admin-table monitor-rule-table"><thead><tr><th>ID</th><th>判断条件</th><th>扣分</th><th>累计方式</th><th>说明</th></tr></thead><tbody id="ruleTableBody"></tbody></table></div>
+          </div>
+          <div class="admin-tab-panel" id="volumePanel">
+            <div class="account-page-head"><div><h1>登录量级监控</h1><p>按小时统计「新设备 + 非常用IP」的登录量，与日常量级对比。以下为演示数据，告警门槛待确认。</p></div></div>
+            <div class="filter-bar login-alert-filter">
+              <label><span>渠道</span><select id="volumeChannelFilter"><option value="all">全部</option><option>PC</option><option>H5</option><option>App</option></select></label>
+              <label><span>状态</span><select id="volumeStatusFilter"><option value="all">全部</option><option>量级异常</option><option>正常</option></select></label>
+            </div>
+            <div class="table-wrap"><table class="admin-table monitor-volume-table"><thead><tr><th>统计时段</th><th>渠道</th><th>新设备＋非常用IP登录</th><th>日常同期</th><th>倍数</th><th>状态</th></tr></thead><tbody id="volumeMonitorTableBody"></tbody></table></div>
+            <div class="table-footer"><span>共 <strong id="volumeMonitorTotal">0</strong> 条小时统计</span></div>
           </div>
           </div>
 
