@@ -1842,13 +1842,38 @@ function renderDormantAccountConfig() {
   $('#dormantAccountDefaultValue').textContent = dormancyConfigValue(monitorV2.defaultDormancy);
 }
 
-function openDormantAccountConfig() {
-  openDialog('休眠账号设定', `<div class="config-detail-form">
-    <label class="config-detail-label" for="dormantAccountValue">基础配置：</label>
-    <div><input id="dormantAccountValue" type="text" value="${dormancyConfigValue(monitorV2.state)}" aria-describedby="dormantAccountHelp"><p class="field-help" id="dormantAccountHelp">未成功登录天数,唤醒后扣分天数。用英文逗号分隔，例如${dormancyConfigValue(monitorV2.defaultDormancy)}。</p></div>
-    </div><p class="config-error" id="dormantAccountError" aria-live="polite"></p>
-    <div class="admin-dialog-actions"><button class="admin-btn secondary" data-dialog-cancel>取消</button><button class="admin-btn" data-save-dormant-account>保存设置</button></div>`);
+function openCombinationConfigDialog({ title, group, systemName, valueId, value, valueLabel, hint, defaultValue, attributes, description, criterion, errorId, saveAttribute, inheritOnly = false }) {
+  const sites = ['恒行3', '亚体', '启航'].map(site => `<div class="config-detail-label">${site}配置属性：</div><div class="config-site-field"><input disabled><label><input type="checkbox" checked${inheritOnly ? ' disabled' : ''}>继承</label></div>`).join('');
+  openDialog(`设置配置：${title}`, `
+    <div class="config-detail-form">
+      <div class="config-detail-label">配置分组：</div><select><option>${group}</option></select>
+      <div class="config-detail-label">系统名称：</div><input value="${systemName}" disabled>
+      <div class="config-detail-label">配置标题：</div><input value="${title}" disabled>
+      <label class="config-detail-label" for="${valueId}">基础配置：</label><div><input id="${valueId}" value="${value}" placeholder="${valueLabel}" aria-describedby="${valueId}Help"><p class="field-help" id="${valueId}Help">${hint}</p></div>
+      ${sites}
+      <div class="config-detail-label">配置默认值：</div><input value="${defaultValue}" disabled>
+      <div class="config-detail-label">配置类型：</div><select><option>组合值</option></select>
+      <div class="config-detail-label">配置值属性：</div><select><option>${attributes}</option></select>
+      <div class="config-detail-label">配置描述：</div><textarea disabled>${description}</textarea>
+      <div class="config-detail-label">统计口径：</div><textarea disabled>${criterion}</textarea>
+    </div>
+    <p class="config-error" id="${errorId}" aria-live="polite"></p>
+    <div class="admin-dialog-actions"><button class="admin-btn" ${saveAttribute}>保存配置</button><button class="admin-btn secondary" data-dialog-cancel>返回列表</button></div>`);
+  $('#adminDialog').classList.add('config-detail-dialog');
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
+}
+
+function openDormantAccountConfig() {
+  const defaultValue = dormancyConfigValue(monitorV2.defaultDormancy);
+  const valueLabel = '未成功登录天数,唤醒后扣分天数';
+  openCombinationConfigDialog({
+    title: '休眠账号设定', group: '风险评分配置', systemName: 'dormant_account_rule',
+    valueId: 'dormantAccountValue', value: dormancyConfigValue(monitorV2.state), valueLabel,
+    hint: `${valueLabel}。用英文逗号分隔，例如${defaultValue}。`, defaultValue, attributes: '整数,整数',
+    description: '第1项为未成功登录天数，达到该天数后重新登录即触发休眠唤醒。第2项为唤醒后扣分天数。',
+    criterion: '从唤醒的那次登录起，每满24小时算1天。包含唤醒当次，期间再次登录不顺延，到期停止扣分。',
+    errorId: 'dormantAccountError', saveAttribute: 'data-save-dormant-account', inheritOnly: true,
+  });
   $('[data-save-dormant-account]').addEventListener('click', () => {
     const value = $('#dormantAccountValue').value.trim();
     const days = value.split(',').map(Number);
@@ -1985,26 +2010,13 @@ function openCommonEnvironmentConfigDialog(type) {
   }[type] : `配置格式为“${valueLabel}”。例如30,5表示同一账号的同一有效${targetLabel}在30天内成功登录达到5次后，认定为常用${targetLabel}。`;
   const criterion = alertMonitor ? `相邻两次计入的成功登录须间隔至少24小时。页面刷新、Token续期不计；${isCity ? '城市未获取、无效IP或风险IP的登录不累计。刚达标从下次登录生效。' : `无效${targetLabel}和风险期间的使用不累计。刚达标从下次登录生效。`}`
     : `只统计成功登录；页面刷新、Token续期和无效${targetLabel}不计次数。同一${targetLabel}按会员ID分别统计。`;
-  openDialog(`设置配置：${title}`, `
-    <div class="config-detail-form">
-      <div class="config-detail-label">配置分组：</div><select><option>${alertMonitor ? '常用环境配置' : '常用IP／设备配置'}</option></select>
-      <div class="config-detail-label">系统名称：</div><input value="${systemName}" disabled>
-      <div class="config-detail-label">配置标题：</div><input value="${title}" disabled>
-      <label class="config-detail-label" for="commonConfigValue">基础配置：</label><div><input id="commonConfigValue" value="${commonConfigValue(config)}" placeholder="${valueLabel}"><p class="field-help">${valueLabel}${hasExpiry ? expiryHint : '；例如30,5表示30天内使用达到5次。'}</p></div>
-      <div class="config-detail-label">恒行3配置属性：</div><div class="config-site-field"><input disabled><label><input type="checkbox" checked>继承</label></div>
-      <div class="config-detail-label">亚体配置属性：</div><div class="config-site-field"><input disabled><label><input type="checkbox" checked>继承</label></div>
-      <div class="config-detail-label">启航配置属性：</div><div class="config-site-field"><input disabled><label><input type="checkbox" checked>继承</label></div>
-      <div class="config-detail-label">配置默认值：</div><input value="${commonConfigValue(defaults)}" disabled>
-      <div class="config-detail-label">配置类型：</div><select><option>组合值</option></select>
-      <div class="config-detail-label">配置值属性：</div><select><option>${hasExpiry ? '整数,整数,整数' : '整数,整数'}</option></select>
-      <div class="config-detail-label">配置描述：</div><textarea disabled>${description}</textarea>
-      <div class="config-detail-label">统计口径：</div><textarea disabled>${criterion}</textarea>
-    </div>
-    <p class="config-error" id="commonConfigError" aria-live="polite"></p>
-    <div class="admin-dialog-actions"><button class="admin-btn" data-save-common-config>保存配置</button><button class="admin-btn secondary" data-dialog-cancel>返回列表</button></div>
-  `);
-  $('#adminDialog').classList.add('config-detail-dialog');
-  $('[data-dialog-cancel]').addEventListener('click', closeDialog);
+  openCombinationConfigDialog({
+    title, group: alertMonitor ? '常用环境配置' : '常用IP／设备配置', systemName,
+    valueId: 'commonConfigValue', value: commonConfigValue(config), valueLabel,
+    hint: `${valueLabel}${hasExpiry ? expiryHint : '；例如30,5表示30天内使用达到5次。'}`,
+    defaultValue: commonConfigValue(defaults), attributes: hasExpiry ? '整数,整数,整数' : '整数,整数',
+    description, criterion, errorId: 'commonConfigError', saveAttribute: 'data-save-common-config',
+  });
   $('[data-save-common-config]').addEventListener('click', () => {
     const value = $('#commonConfigValue').value.trim().replace(/\s+/g, '');
     if (!(hasExpiry ? /^\d+,\d+,\d+$/ : /^\d+,\d+$/).test(value)) {
