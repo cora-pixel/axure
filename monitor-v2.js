@@ -40,7 +40,8 @@ const monitorV2 = (() => {
     return previous !== null && time - previous > threshold * day ? time : null;
   }
 
-  function score(row, config = defaults) {
+  function score(row, scope, config = defaults) {
+    if (scope.mode !== 'all' && !scope.agentLineIds.includes(row.agentLine)) return null;
     const validDevice = row.deviceValid && row.device;
     if (validDevice && (row.familiarDevice || row.registrationDeviceOnChannel) && !row.riskIp && !row.riskDevice) {
       return { score: 100, condition: '使用常用设备号', alerted: false, breakdown: [],
@@ -60,7 +61,7 @@ const monitorV2 = (() => {
     if (row.riskIp) add('S06', '命中风险IP名单', config.riskIpScore);
     if (row.riskDevice) add('S07', '命中同端风险设备名单', config.riskDeviceScore);
     const result = Math.max(0, 100 + breakdown.reduce((sum, [, , deduction]) => sum + Number(deduction), 0));
-    return { score: result, alerted: row.rolloutEnabled !== false && result < config.alertThreshold, breakdown,
+    return { score: result, alerted: result < config.alertThreshold, breakdown,
       condition: breakdown.map(([label, , deduction]) => `${label} ${deduction}`).join('；') || '无扣分条件' };
   }
 

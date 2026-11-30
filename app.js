@@ -359,10 +359,6 @@ const commonEnvironmentByMember = {
     ips: [['198.51.100.11', '8', '2026-11-18 11:45', '阈值命中']],
     devices: [['iphone-app-COMMON31', '8', '2026-11-18 11:45', '阈值命中']],
   },
-  '2861032': {
-    ips: [['198.51.100.12', '6', '2026-11-18 11:45', '阈值命中']],
-    devices: [],
-  },
   '2861033': {
     ips: [['198.51.100.13', '8', '2026-11-18 11:45', '阈值命中']],
     devices: [['Win10-Chrome-COMMON33', '8', '2026-11-18 11:45', '阈值命中']],
@@ -382,7 +378,7 @@ const commonEnvironmentDisplayByUser = {
 const commonDeviceScoreCondition = '使用常用设备号';
 
 function monitorScoreRemark(row) {
-  if (row.revised) return row.scoreRemark || (row.rolloutEnabled === false ? '灰度未开启，只记分' : '--');
+  if (row.revised) return row.scoreRemark || '--';
   if (row.device === '未获取') return '设备号缺失,设备号和设备信息不扣分';
   if (row.score === 100 && row.condition === commonDeviceScoreCondition) return '使用常用设备号，直接计100分';
   return '--';
@@ -395,6 +391,15 @@ function monitorScoreRemarkCell(row) {
 function scoreMonitorCommonDevice(row, eligibleDevices) {
   if (row.deviceValid !== true || !row.device || row.riskIp || row.riskDevice || !eligibleDevices.includes(row.device)) return null;
   return { score: 100, condition: commonDeviceScoreCondition, alerted: false, breakdown: [] };
+}
+
+function recordMonitorLogin(row, scope = loginScoreScope, config = scoringConfig) {
+  const result = monitorV2.score(row, scope, config);
+  if (!result) return null;
+  const record = { ...row, ...result };
+  loginScoreRows.push(record);
+  if (record.alerted) loginAlertRows.push(record);
+  return record;
 }
 
 if (alertMonitor) {
@@ -418,15 +423,14 @@ if (alertMonitor) {
     { id: 'review-new-a', memberId: '2861030', user: 'reviewdemo@h8', time: '2026-11-29 23:45:00', ip: '192.0.2.30', city: '苏州市', unfamiliarCity: true },
     { id: 'review-new-b', memberId: '2861030', user: 'reviewdemo@h8', time: '2026-11-30 00:15:00', ip: '192.0.2.31', city: '苏州市', unfamiliarCity: true },
     { id: 'review-wake', memberId: '2861031', user: 'wakedemo@h8', time: '2026-11-29 09:30:00', ip: '198.51.100.31', city: '未获取', inWakeWindow: true },
-    { id: 'review-grey', memberId: '2861032', user: 'greydemo@h8', time: '2026-11-30 12:08:00', ip: '203.0.113.32', city: '深圳市', unfamiliarCity: true, rolloutEnabled: false },
     { id: 'review-100', memberId: '2861033', user: 'familiar100demo@h8', time: '2026-11-30 13:05:00', ip: '203.0.113.33', city: '深圳市', unfamiliarCity: true, familiarDevice: true, hasCurrentDevice: true, device: 'Win10-Chrome-COMMON33' },
     { id: 'review-missing', memberId: '2861034', user: 'missingdemo@h8', time: '2026-11-30 13:20:00', ip: '192.0.2.34', city: '未获取', deviceValid: false, device: '未获取' },
   ];
+  // These records are snapshots from when the demo agent line was in scope.
+  const demoScope = { mode: 'agent', agentLineIds: ['DEMO-01'] };
   for (const scenario of demos) {
     const row = { revised: true, channel: 'PC', deviceValid: true, unfamiliarIp: true, agentLine: 'DEMO-01', device: `Win10-Chrome-DEMO-${scenario.id}`, ...scenario };
-    const record = { ...row, ...monitorV2.score(row) };
-    loginScoreRows.push(record);
-    if (record.alerted) loginAlertRows.push(record);
+    recordMonitorLogin(row, demoScope, monitorV2.defaults);
   }
 }
 
@@ -850,7 +854,7 @@ function renderRules(filter = 'all') {
       <td>本次登录评分低于设定分数时进入登录评分告警</td>
       <td class="alert-threshold-score">低于${scoringConfig.alertThreshold}分</td>
       <td>满足即告警</td>
-      <td>${alertMonitor ? `已开启灰度的代理线，评分严格低于${scoringConfig.alertThreshold}分才告警。其他代理线只记分；已保存评分不回算。` : '可在“规则设置”中修改，支持1至100分'}</td>
+      <td>${alertMonitor ? `仅范围内的登录参与评分，严格低于${scoringConfig.alertThreshold}分才告警。范围外不评分，不产生评分或告警记录；已保存评分不回算。` : '可在“规则设置”中修改，支持1至100分'}</td>
     </tr>` : '';
   body.innerHTML = commonDeviceRow + ruleRows + thresholdRow;
 }
@@ -1712,7 +1716,7 @@ function renderLoginScoreScope() {
   const { mode, agentLineIds } = loginScoreScope;
   $('#loginScoreScopeSummary').textContent = mode === 'all'
     ? '全部用户'
-    : agentLineIds.length ? `指定代理线（${agentLineIds.length}条）` : `指定代理线（未配置，${alertMonitor ? '只记分' : '不评分'}）`;
+    : agentLineIds.length ? `指定代理线（${agentLineIds.length}条）` : '指定代理线（未配置，不评分）';
 }
 
 function openLoginScoreScopeDialog() {
@@ -1729,7 +1733,7 @@ function openLoginScoreScopeDialog() {
         <div class="admin-form"><label for="loginScoreAgentLineIds">代理线 ID</label><textarea id="loginScoreAgentLineIds" placeholder="每行一个，也可用逗号分隔"></textarea></div>
       </div>
       <p class="config-help" id="loginScoreScopeImpact"></p>
-      <p class="config-help">${alertMonitor ? '仅对保存后的新登录生效。所有代理线均计分，只有开启范围内的用户达到告警条件时才告警。' : '仅适用于保存后的新登录。历史记录补算仍按实际评分规则和告警阈值处理。'}</p>
+      <p class="config-help">${alertMonitor ? '仅对保存后的新登录生效。' : '仅适用于保存后的新登录。历史记录补算仍按实际评分规则和告警阈值处理。'}</p>
       <p class="config-error" id="loginScoreScopeError" aria-live="polite"></p>
       <div class="admin-dialog-actions"><button type="button" class="admin-btn secondary" data-dialog-cancel>取消</button><button type="submit" class="admin-btn">保存设置</button></div>
     </form>`);
@@ -1742,8 +1746,8 @@ function openLoginScoreScopeDialog() {
     $('[data-login-score-agent-fields]').hidden = allUsers;
     input.disabled = allUsers;
     $('#loginScoreScopeImpact').textContent = allUsers
-      ? (alertMonitor ? '保存后，所有用户低于告警阈值的登录都会进入告警。' : '保存后，所有用户的新登录都会触发评分。')
-      : (alertMonitor ? '仅所填代理线下的用户进入告警范围；未填写的代理线只记分、不告警。' : '仅所填代理线下用户的新登录参与评分；留空时不对任何新登录评分。');
+      ? '保存后，所有用户的新登录都会触发评分。'
+      : '仅所填代理线下用户的新登录参与评分；留空时不对任何新登录评分。';
     error.textContent = '';
   };
   updateMode();
@@ -1760,7 +1764,7 @@ function openLoginScoreScopeDialog() {
       error.textContent = '当前浏览器无法保存设置，请确认浏览器允许存储网站数据。';
       return;
     }
-    if (alertMonitor) monitorV2.writeAudit('灰度告警范围', loginScoreScope, next);
+    if (alertMonitor) monitorV2.writeAudit('登录评分范围', loginScoreScope, next);
     loginScoreScope = next;
     renderLoginScoreScope();
     closeDialog();
