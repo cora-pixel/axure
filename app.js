@@ -815,7 +815,7 @@ function monitorRuleDescription(id) {
     case 'S04':
       return `只判断本端是否有可用常用设备，不要求本端从未登录。PC、H5、App分开；自动认定默认按配置${commonConfigValue(device)}。`;
     case 'S05':
-      return `距上次成功登录满${monitorV2.state.wake.gap}天触发，起算后${monitorV2.state.wake.length}×24小时内均命中，窗口不顺延；期间不累计任何常用环境。`;
+      return `距上次成功登录超过${monitorV2.state.dormantDays}天认定为休眠。唤醒后${monitorV2.wakeDays}×24小时内均命中，窗口不顺延；期间不累计任何常用环境。`;
     case 'S06': return monitorRiskRuleDescription('ip');
     case 'S07': return monitorRiskRuleDescription('device');
     default: return '';
@@ -1678,20 +1678,20 @@ function renderLoginScoreScope() {
 }
 
 function openLoginScoreScopeDialog() {
-  openDialog(alertMonitor ? '灰度告警范围' : '登录评分范围', `
+  openDialog('登录评分范围', `
     <form id="loginScoreScopeForm">
       <div class="admin-form">
         <span id="loginScoreScopeLabel">适用用户</span>
         <div class="manual-result-options" role="group" aria-labelledby="loginScoreScopeLabel">
           <label><input type="radio" name="loginScoreScope" value="agent" ${loginScoreScope.mode === 'agent' ? 'checked' : ''}>指定代理线</label>
-          ${alertMonitor ? '' : `<label><input type="radio" name="loginScoreScope" value="all" ${loginScoreScope.mode === 'all' ? 'checked' : ''}>全部用户</label>`}
+          <label><input type="radio" name="loginScoreScope" value="all" ${loginScoreScope.mode === 'all' ? 'checked' : ''}>全部用户</label>
         </div>
       </div>
       <div data-login-score-agent-fields>
         <div class="admin-form"><label for="loginScoreAgentLineIds">代理线 ID</label><textarea id="loginScoreAgentLineIds" placeholder="每行一个，也可用逗号分隔"></textarea></div>
       </div>
       <p class="config-help" id="loginScoreScopeImpact"></p>
-      <p class="config-help">${alertMonitor ? '所有代理线均计分；只有指定代理线产生告警和TG提醒，未开启的只记分、不告警。' : '仅适用于保存后的新登录。历史记录补算仍按实际评分规则和告警阈值处理。'}</p>
+      <p class="config-help">${alertMonitor ? '仅对保存后的新登录生效。所有代理线均计分，只有开启范围内的用户达到告警条件时才告警。' : '仅适用于保存后的新登录。历史记录补算仍按实际评分规则和告警阈值处理。'}</p>
       <p class="config-error" id="loginScoreScopeError" aria-live="polite"></p>
       <div class="admin-dialog-actions"><button type="button" class="admin-btn secondary" data-dialog-cancel>取消</button><button type="submit" class="admin-btn">保存设置</button></div>
     </form>`);
@@ -1703,9 +1703,9 @@ function openLoginScoreScopeDialog() {
     const allUsers = form.elements.loginScoreScope.value === 'all';
     $('[data-login-score-agent-fields]').hidden = allUsers;
     input.disabled = allUsers;
-    $('#loginScoreScopeImpact').textContent = alertMonitor ? '留空时所有代理线只记分；仅对保存后的新登录生效。' : allUsers
-      ? '保存后，所有用户的新登录都会触发评分。'
-      : '仅所填代理线下用户的新登录参与评分；留空时不对任何新登录评分。';
+    $('#loginScoreScopeImpact').textContent = allUsers
+      ? (alertMonitor ? '保存后，所有用户低于告警阈值的登录都会进入告警。' : '保存后，所有用户的新登录都会触发评分。')
+      : (alertMonitor ? '仅所填代理线下的用户进入告警范围；未填写的代理线只记分、不告警。' : '仅所填代理线下用户的新登录参与评分；留空时不对任何新登录评分。');
     error.textContent = '';
   };
   updateMode();
@@ -1722,7 +1722,7 @@ function openLoginScoreScopeDialog() {
       error.textContent = '当前浏览器无法保存设置，请确认浏览器允许存储网站数据。';
       return;
     }
-    if (alertMonitor) monitorV2.writeAudit('灰度告警范围', loginScoreScope.agentLineIds, next.agentLineIds);
+    if (alertMonitor) monitorV2.writeAudit('灰度告警范围', loginScoreScope, next);
     loginScoreScope = next;
     renderLoginScoreScope();
     closeDialog();
@@ -1744,7 +1744,6 @@ function openMonitorParameters() {
     ['ip', '常用IP', '统计天数,次数,失效天数', commonConfigValue(commonEnvironmentConfig.ip), 3],
     ['city', '常用城市', '统计天数,次数', commonConfigValue(commonEnvironmentConfig.city), 2],
     ['device', '常用设备（按端）', '统计天数,次数,失效天数', commonConfigValue(commonEnvironmentConfig.device), 3],
-    ['wake', '休眠唤醒', '未登录天数,唤醒期天数', [monitorV2.state.wake.gap, monitorV2.state.wake.length].join(','), 2],
     ['riskIp', '风险IP', '入名单天数,去重会员数,退出观察天数', riskConfigValue(riskAssociationConfig.ip, ''), 3],
     ['riskDevice', '风险设备（按端）', '入名单天数,去重会员数,退出观察天数', riskConfigValue(riskAssociationConfig.device, ''), 3],
   ];
@@ -1780,7 +1779,6 @@ function openMonitorParameters() {
       Object.assign(riskAssociationConfig[type], { days, accounts, exitDays });
     }
     const oldWhitelist = monitorV2.state.whitelist;
-    monitorV2.state.wake = { gap: values.wake[0], length: values.wake[1] };
     monitorV2.state.whitelist = whitelist;
     monitorV2.writeAudit('环境和风险参数', before, Object.fromEntries(Object.entries(values).map(([id, numbers]) => [id, numbers.join(',')])));
     monitorV2.writeAudit('IP白名单', oldWhitelist, whitelist);
@@ -1799,6 +1797,29 @@ function openMonitorConfigAudit() {
   openDialog('修改记录', `<div class="detail-section"><table class="mini-table"><thead><tr><th>时间</th><th>修改人</th><th>配置</th><th>修改前</th><th>修改后</th></tr></thead><tbody>${rows || '<tr><td colspan="5">暂无修改记录</td></tr>'}</tbody></table></div><div class="admin-dialog-actions"><button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
   $('#adminDialog').classList.add('score-detail-dialog');
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
+}
+
+function renderDormantAccountConfig() {
+  $('#dormantAccountBaseValue').textContent = monitorV2.state.dormantDays;
+}
+
+function openDormantAccountConfig() {
+  openDialog('休眠账号设定', `<div class="config-detail-form">
+    <label class="config-detail-label" for="dormantAccountDays">未登录天数（天）</label>
+    <div><input id="dormantAccountDays" type="number" step="1" min="1" value="${monitorV2.state.dormantDays}"><p class="field-help">距上次成功登录超过此天数才算休眠，等于不算。</p></div>
+    </div><p class="config-error" id="dormantAccountError" aria-live="polite"></p>
+    <div class="admin-dialog-actions"><button class="admin-btn secondary" data-dialog-cancel>取消</button><button class="admin-btn" data-save-dormant-account>保存设置</button></div>`);
+  $('[data-dialog-cancel]').addEventListener('click', closeDialog);
+  $('[data-save-dormant-account]').addEventListener('click', () => {
+    const value = Number($('#dormantAccountDays').value);
+    if (!isPositiveInteger(value)) { $('#dormantAccountError').textContent = '请输入大于0的整数天数。'; return; }
+    const previous = monitorV2.state.dormantDays;
+    monitorV2.state.dormantDays = value;
+    monitorV2.writeAudit('休眠账号设定', previous, value);
+    renderDormantAccountConfig();
+    renderRules();
+    closeDialog();
+  });
 }
 
 function renderRiskTgidConfigRow() {
@@ -2311,12 +2332,17 @@ if ($('#password')) $('#password').addEventListener('keydown', event => { if (ev
 
 if ($('#ruleSettingsBtn')) $('#ruleSettingsBtn').addEventListener('click', openScoringSettingsDialog);
 if ($('#monitorParamsBtn')) $('#monitorParamsBtn').addEventListener('click', openMonitorParameters);
+if ($('#dormantAccountBaseValue')) {
+  renderDormantAccountConfig();
+  $('#setDormantAccountBtn').addEventListener('click', openDormantAccountConfig);
+  $('#editDormantAccountBtn').addEventListener('click', openDormantAccountConfig);
+}
 if ($('#monitorAuditBtn')) $('#monitorAuditBtn').addEventListener('click', openMonitorConfigAudit);
 if ($('#loginScoreScopeBtn')) {
   try {
     const saved = JSON.parse(localStorage.getItem(loginScoreScopeKey));
     if (saved && ['agent', 'all'].includes(saved.mode) && Array.isArray(saved.agentLineIds) &&
-        saved.agentLineIds.every(id => typeof id === 'string') && (!alertMonitor || saved.mode === 'agent')) loginScoreScope = saved;
+        saved.agentLineIds.every(id => typeof id === 'string')) loginScoreScope = saved;
   } catch {
     // Keep scoring limited when no valid configuration can be read.
   }

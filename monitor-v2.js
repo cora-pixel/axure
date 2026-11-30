@@ -1,5 +1,6 @@
 const monitorV2 = (() => {
   const day = 86400000;
+  const wakeDays = 7;
   const epoch = value => Date.parse(value.replace(' ', 'T') + '+08:00');
   const dateFormat = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -12,7 +13,10 @@ const monitorV2 = (() => {
   const key = 'cora001b-monitor.review-20261130';
   let data;
   try { data = JSON.parse(localStorage.getItem(key)); } catch { /* Use preview defaults. */ }
-  const state = { scoring: {}, wake: { gap: 30, length: 7 }, whitelist: [], decisions: {}, removed: {}, audit: [], ...data };
+  const { wake: legacyWake, ...saved } = data || {};
+  const savedDormantDays = saved.dormantDays ?? legacyWake?.gap;
+  const dormantDays = Number.isSafeInteger(savedDormantDays) && savedDormantDays > 0 ? savedDormantDays : 30;
+  const state = { scoring: {}, whitelist: [], decisions: {}, removed: {}, audit: [], ...saved, dormantDays };
   const persist = () => {
     try { localStorage.setItem(key, JSON.stringify(state)); } catch { /* Keep in-session changes. */ }
   };
@@ -22,9 +26,9 @@ const monitorV2 = (() => {
     persist();
   };
 
-  function wakeWindow(previous, time, start = null, config = state.wake) {
-    if (start !== null && time >= start && time < start + config.length * day) return start;
-    return previous !== null && time - previous >= config.gap * day ? time : null;
+  function wakeWindow(previous, time, start = null, threshold = state.dormantDays) {
+    if (start !== null && time >= start && time < start + wakeDays * day) return start;
+    return previous !== null && time - previous > threshold * day ? time : null;
   }
 
   function score(row, config = defaults) {
@@ -54,5 +58,5 @@ const monitorV2 = (() => {
   function canCount({ wake, alerted, held, risk, whitelisted, time, previousCount }) {
     return !(wake || alerted || held || risk || whitelisted) && (previousCount == null || time - previousCount >= day);
   }
-  return { day, epoch, format, defaults, names, states, state, persist, writeAudit, wakeWindow, score, canCount };
+  return { day, wakeDays, epoch, format, defaults, names, states, state, persist, writeAudit, wakeWindow, score, canCount };
 })();
