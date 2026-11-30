@@ -9,7 +9,7 @@ const monitorV2 = (() => {
   const format = value => dateFormat.format(value);
   const defaults = { ipScore: 5, cityScore: 10, deviceIdScore: 30, newChannelScore: 30, wakeScore: 5, riskIpScore: 45, riskDeviceScore: 45, alertThreshold: 60 };
   const names = { S01: 'IP非常用', S02: '城市非常用', S03: '设备号不匹配', S04: '首次使用新端', S05: '休眠唤醒期', S06: '风险IP', S07: '风险设备' };
-  const states = { pending: '未处理', normal: '确认正常', abnormal: '确认异常', ignored: '已忽略' };
+  const states = { pending: '未处理', normal: '确认正常', abnormal: '标记异常', ignored: '已忽略' };
   const key = 'cora001b-monitor.review-20261130';
   let data;
   try { data = JSON.parse(localStorage.getItem(key)); } catch { /* Use preview defaults. */ }
