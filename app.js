@@ -386,11 +386,11 @@ function monitorScoreCondition(row) {
   return alertMonitor && row.condition === commonDeviceScoreCondition ? `S00 ${commonDeviceRuleName}` : row.condition;
 }
 
-function recordMonitorLogin(row, scope = loginScoreScope, config = scoringConfig) {
+function recordMonitorLogin(row, scope = loginScoreScope, config = scoringConfig, dormancy = monitorV2.state) {
   const useCityBaseline = row.unfamiliarCity === undefined && row.time && monitorKnown(row.city);
   const { common } = useCityBaseline ? monitorMemberState(row, monitorV2.epoch(row.time)) : {};
   const subject = common ? { ...row, unfamiliarCity: !common.has(monitorEntityKey({ kind: 'city', value: row.city })) } : row;
-  const result = monitorV2.score(subject, scope, config);
+  const result = monitorV2.score(subject, scope, config, dormancy);
   if (!result) return null;
   const record = { ...row, ...result };
   loginScoreRows.push(record);
@@ -413,7 +413,7 @@ if (alertMonitor) {
   const demoScope = { mode: 'agent', agentLineIds: [monitorDemoAgentName] };
   for (const scenario of demos) {
     const row = { revised: true, channel: 'PC', deviceValid: true, unfamiliarIp: true, agentLine: monitorDemoAgentName, device: `Win10-Chrome-DEMO-${scenario.id}`, ...scenario };
-    recordMonitorLogin(row, demoScope, monitorV2.defaults);
+    recordMonitorLogin(row, demoScope, monitorV2.defaults, monitorV2.defaultDormancy);
   }
 }
 
@@ -793,6 +793,7 @@ function monitorRuleDescription(id) {
     case 'S04':
       return '本端常用设备号匹配，但本次完整设备信息和该设备的记录不一致时扣分。设备信息跟随常用设备记录，不单独累计次数。';
     case 'S05':
+      if (monitorV2.state.dormancyDisabled) return '休眠账号设定已禁用，新登录不扣本项。已保存的评分不变。';
       return `连续${monitorV2.state.dormantDays}天及以上未成功登录，重新登录时触发。从该次登录起${monitorV2.state.wakePenaltyDays}×24小时内扣分，再次登录不顺延，期间不累计常用环境。两项天数取自基本配置的「休眠账号设定」。`;
     case 'S06': return monitorRiskRuleDescription('ip');
     case 'S07': return monitorRiskRuleDescription('device');
@@ -1838,8 +1839,24 @@ function openMonitorParameters() {
 const dormancyConfigValue = ({ dormantDays, wakePenaltyDays }) => `${dormantDays},${wakePenaltyDays}`;
 
 function renderDormantAccountConfig() {
+  if (!$('#dormantAccountBaseValue')) return;
   $('#dormantAccountBaseValue').textContent = dormancyConfigValue(monitorV2.state);
   $('#dormantAccountDefaultValue').textContent = dormancyConfigValue(monitorV2.defaultDormancy);
+  const disabled = monitorV2.state.dormancyDisabled;
+  $('#dormantAccountStatus').textContent = disabled ? '禁用' : '启用';
+  $('#dormantAccountStatus').className = disabled ? 'status-disabled' : 'status-enabled';
+  $('#toggleDormantAccountBtn').textContent = disabled ? '设为启用' : '设为禁用';
+}
+
+function confirmDeleteConfigOverride(title, defaultValue, reset) {
+  openDialog('删除配置', `<p>删除「${title}」的自定义值后，恢复默认值 ${defaultValue}，系统配置项保留。</p>
+    <div class="admin-dialog-actions"><button class="admin-btn secondary" data-dialog-cancel>取消</button><button class="admin-btn" data-confirm-delete-config>确认删除</button></div>`);
+  $('[data-dialog-cancel]').addEventListener('click', closeDialog);
+  $('[data-confirm-delete-config]').addEventListener('click', () => {
+    reset();
+    renderRules();
+    closeDialog();
+  });
 }
 
 function openCombinationConfigDialog({ title, group, systemName, valueId, value, valueLabel, hint, defaultValue, attributes, description, criterion, errorId, saveAttribute, inheritOnly = false }) {
@@ -2390,6 +2407,22 @@ if ($('#dormantAccountBaseValue')) {
   renderDormantAccountConfig();
   $('#setDormantAccountBtn').addEventListener('click', openDormantAccountConfig);
   $('#editDormantAccountBtn').addEventListener('click', openDormantAccountConfig);
+  $('#deleteDormantAccountBtn').addEventListener('click', () => {
+    const defaultValue = dormancyConfigValue(monitorV2.defaultDormancy);
+    confirmDeleteConfigOverride('休眠账号设定', defaultValue, () => {
+      const previous = dormancyConfigValue(monitorV2.state);
+      Object.assign(monitorV2.state, monitorV2.defaultDormancy);
+      monitorV2.writeAudit('休眠账号设定', previous, defaultValue);
+      renderDormantAccountConfig();
+    });
+  });
+  $('#toggleDormantAccountBtn').addEventListener('click', () => {
+    const wasEnabled = !monitorV2.state.dormancyDisabled;
+    monitorV2.state.dormancyDisabled = wasEnabled;
+    monitorV2.writeAudit('休眠账号启用状态', wasEnabled, !wasEnabled);
+    renderDormantAccountConfig();
+    renderRules();
+  });
 }
 if ($('#loginScoreScopeBtn')) {
   try {
@@ -2426,6 +2459,18 @@ for (const [type, { suffix }] of Object.entries(commonConfigFields)) {
     renderCommonEnvironmentConfigRows();
   });
 }
+$('#deleteCommonCityBtn')?.addEventListener('click', () => {
+  const config = commonEnvironmentConfig.city;
+  const { days, count } = commonConfigDefaults.city;
+  const defaultValue = commonConfigValue(commonConfigDefaults.city);
+  confirmDeleteConfigOverride('常用地判定配置', defaultValue, () => {
+    const previous = commonConfigValue(config);
+    Object.assign(config, { days, count });
+    saveMonitorEnvironmentConfig();
+    monitorV2.writeAudit('常用地判定配置', previous, defaultValue);
+    renderCommonEnvironmentConfigRows();
+  });
+});
 if ($('#setRiskIpRuleBtn')) $('#setRiskIpRuleBtn').addEventListener('click', () => openRiskAssociationConfigDialog('ip'));
 if ($('#editRiskIpRuleBtn')) $('#editRiskIpRuleBtn').addEventListener('click', () => openRiskAssociationConfigDialog('ip'));
 if ($('#setRiskDeviceRuleBtn')) $('#setRiskDeviceRuleBtn').addEventListener('click', () => openRiskAssociationConfigDialog('device'));
@@ -2460,6 +2505,7 @@ if ($('#refreshConfigBtn')) $('#refreshConfigBtn').addEventListener('click', () 
   $$('[data-config-row]').forEach(row => row.classList.remove('hidden'));
   renderRiskTgidConfigRow();
   renderCommonEnvironmentConfigRows();
+  renderDormantAccountConfig();
   renderRiskAssociationConfigRows();
 });
 if ($('#batchVerifyBtn')) $('#batchVerifyBtn').addEventListener('click', () => {

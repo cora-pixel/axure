@@ -17,7 +17,7 @@ const monitorV2 = (() => {
   const positiveDays = (value, fallback) => Number.isSafeInteger(value) && value > 0 ? value : fallback;
   const dormantDays = positiveDays(saved.dormantDays ?? legacyWake?.gap, defaultDormancy.dormantDays);
   const wakePenaltyDays = positiveDays(saved.wakePenaltyDays ?? legacyWake?.length, defaultDormancy.wakePenaltyDays);
-  const state = { scoring: {}, whitelist: [], decisions: {}, removed: {}, audit: [], ...saved, dormantDays, wakePenaltyDays };
+  const state = { scoring: {}, whitelist: [], decisions: {}, removed: {}, audit: [], ...saved, dormantDays, wakePenaltyDays, dormancyDisabled: saved.dormancyDisabled === true };
   const persist = () => {
     try { localStorage.setItem(key, JSON.stringify(state)); } catch { /* Keep in-session changes. */ }
   };
@@ -37,6 +37,7 @@ const monitorV2 = (() => {
   }
 
   function wakeWindow(previous, time, start = null, config = state) {
+    if (config.dormancyDisabled) return null;
     if (start !== null && time >= start && time < start + config.wakePenaltyDays * day) return start;
     return previous !== null && time - previous >= config.dormantDays * day ? time : null;
   }
@@ -46,7 +47,7 @@ const monitorV2 = (() => {
     return ['未采集', '未获取', '未知', '--'].includes(text) ? '' : text;
   }
 
-  function score(row, scope, config = defaults) {
+  function score(row, scope, config = defaults, dormancy = state) {
     if (scope.mode !== 'all' && !scope.agentLineIds.includes(row.agentLine)) return null;
     const validDevice = row.deviceValid && row.device;
     const matchingDevices = validDevice ? (row.familiarDevices ?? []).filter(device =>
@@ -71,8 +72,8 @@ const monitorV2 = (() => {
         add('S04', `设备号属于本端常用设备，但设备信息与记录不符。常用设备信息：${savedInfos.join('；')}`, config.deviceInfoScore);
       }
     }
-    const inWakeWindow = row.inWakeWindow ?? (row.time &&
-      wakeWindow(row.previousSuccessAt ?? null, epoch(row.time), row.wakeStartedAt) !== null);
+    const inWakeWindow = !dormancy.dormancyDisabled && (row.inWakeWindow ?? (row.time &&
+      wakeWindow(row.previousSuccessAt ?? null, epoch(row.time), row.wakeStartedAt, dormancy) !== null));
     if (inWakeWindow) add('S05', '本次登录处于休眠唤醒期', config.wakeScore);
     if (row.riskIp) add('S06', '命中风险IP名单', config.riskIpScore);
     if (riskDevice) add('S07', '命中同端风险设备名单', config.riskDeviceScore);
