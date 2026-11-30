@@ -302,7 +302,7 @@ function loginEnvironmentProfile(row) {
   const commonCities = alertMonitor
     ? [...monitorMemberState(row).common.values()].filter(item => item.kind === 'city').map(item => item.value).join('、') || '暂无常用城市'
     : row.condition.includes('城市不常用') ? '上海市、杭州市' : city;
-  const deviceInfo = row.deviceInfo ?? (alertMonitor && row.device === '未获取' ? '未采集' : deviceInfoForDevice(row.device));
+  const deviceInfo = row.deviceInfo || (alertMonitor && (row.revised || row.device === '未获取') ? '未采集' : deviceInfoForDevice(row.device));
   const buildVersion = row.condition.includes('Web号缺失')
     ? '未获取'
     : row.condition.includes('Web号非最新') || row.condition.includes('不是最新')
@@ -315,13 +315,10 @@ function renderLoginEnvironmentRows(row, actionLabel) {
   const environment = loginEnvironmentProfile(row);
   const channelRow = alertMonitor
     ? `<tr><td>登录渠道</td><td colspan="3">${loginChannel(row)}</td></tr>` : '';
-  const deviceBaselineRow = alertMonitor && row.noCommonDeviceOnChannel
-    ? '<tr><td>设备判断</td><td colspan="3">本端没有可用的常用设备，设备号和设备信息均不扣分。</td></tr>' : '';
   return `<tr><td>登录IP</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-detail-value' : ''}">${row.ip}</td><td>登录设备</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-detail-value' : ''}">${row.device}</td></tr>
     <tr><td>登录城市</td><td>${environment.city}</td><td>常用城市</td><td>${environment.commonCities}</td></tr>
     ${channelRow}
-    <tr><td>设备信息</td><td>${environment.deviceInfo}</td><td>构建版本</td><td>${environment.buildVersion}</td></tr>
-    ${deviceBaselineRow}
+    <tr><td>设备信息</td><td>${monitorEscape(environment.deviceInfo)}</td><td>构建版本</td><td>${environment.buildVersion}</td></tr>
     ${readOnlyAlerts
       ? `<tr><td>扣分判断条件</td><td colspan="3">${row.condition}</td></tr>${alertMonitor ? `<tr><td>备注</td><td colspan="3">${monitorScoreRemark(row)}</td></tr>` : ''}`
       : `<tr><td>${actionLabel}</td><td>${row.control}</td><td>扣分判断条件</td><td>${row.condition}</td></tr>
@@ -351,10 +348,6 @@ const commonEnvironmentByMember = {
     ips: [['139.162.60.207', '42', '2026-11-17 10:26', '验证通过']],
     devices: [['Win10-Chrome-95T0XYr9BIOdkdF4a29J', '23', '2026-11-17 10:26', '验证通过']],
   },
-  '2861023': {
-    ips: [['118.31.22.23', '8', '2026-11-18 11:45', '阈值命中']],
-    devices: [['Win10-Chrome-COMMON23', '8', '2026-11-18 11:45', '阈值命中']],
-  },
   '2861031': {
     ips: [['198.51.100.11', '8', '2026-11-18 11:45', '阈值命中']],
     devices: [['iphone-app-COMMON31', '8', '2026-11-18 11:45', '阈值命中']],
@@ -362,6 +355,10 @@ const commonEnvironmentByMember = {
   '2861033': {
     ips: [['198.51.100.13', '8', '2026-11-18 11:45', '阈值命中']],
     devices: [['Win10-Chrome-COMMON33', '8', '2026-11-18 11:45', '阈值命中']],
+  },
+  '2861035': {
+    ips: [],
+    devices: [['Win10-Chrome-COMMON35', '3', '2026-11-20 09:15', '阈值命中']],
   },
 };
 
@@ -388,11 +385,6 @@ function monitorScoreRemarkCell(row) {
   return alertMonitor ? `<td class="score-remark">${monitorScoreRemark(row)}</td>` : '';
 }
 
-function scoreMonitorCommonDevice(row, eligibleDevices) {
-  if (row.deviceValid !== true || !row.device || row.riskIp || row.riskDevice || !eligibleDevices.includes(row.device)) return null;
-  return { score: 100, condition: commonDeviceScoreCondition, alerted: false, breakdown: [] };
-}
-
 function recordMonitorLogin(row, scope = loginScoreScope, config = scoringConfig) {
   const result = monitorV2.score(row, scope, config);
   if (!result) return null;
@@ -403,28 +395,16 @@ function recordMonitorLogin(row, scope = loginScoreScope, config = scoringConfig
 }
 
 if (alertMonitor) {
-  // The sample uses the baseline and risk flags at login time.
-  const registeredDevice = commonEnvironmentByMember['2795074'].registration.device;
-  const sample = {
-    id: 'SR202611190022', memberId: '2795074', user: 'hxm001@as', time: '2026-11-19 16:25',
-    ip: '203.0.113.22', device: registeredDevice, channel: 'H5', deviceInfo: 'Windows 10 / Chrome 130 / H5',
-    deviceValid: true, riskIp: false, riskDevice: false,
-  };
-  const result = scoreMonitorCommonDevice(sample, [registeredDevice]);
-  if (result) loginScoreRows.push({ ...sample, ...result });
-  loginScoreRows.push({
-    id: 'SR202611190023', memberId: '2861023', user: 'firsth5demo@h8', time: '2026-11-19 16:24',
-    ip: '203.0.113.23', device: 'Web-H5-NEW23', channel: 'H5', noCommonDeviceOnChannel: true,
-    deviceValid: true, riskIp: false, riskDevice: false, score: 85, alerted: false,
-    condition: 'IP不常用；城市不常用',
-    breakdown: [['S01 IP', 'IP不常用', '-5'], ['S02 城市', '城市不常用', '-10']],
-  });
+  const demoDeviceInfo = 'Windows 10 / Chrome 130 / zh-CN / 1920×1080';
+  const matchedDevice = { device: 'Win10-Chrome-COMMON33', channel: 'PC', deviceInfo: demoDeviceInfo };
+  const mismatchDevice = { ...matchedDevice, device: 'Win10-Chrome-COMMON35' };
   const demos = [
     { id: 'review-new-a', memberId: '2861030', user: 'reviewdemo@h8', time: '2026-11-29 23:45:00', ip: '192.0.2.30', city: '苏州市', unfamiliarCity: true },
     { id: 'review-new-b', memberId: '2861030', user: 'reviewdemo@h8', time: '2026-11-30 00:15:00', ip: '192.0.2.31', city: '苏州市', unfamiliarCity: true },
     { id: 'review-wake', memberId: '2861031', user: 'wakedemo@h8', time: '2026-11-29 09:30:00', ip: '198.51.100.31', city: '未获取', inWakeWindow: true },
-    { id: 'review-100', memberId: '2861033', user: 'familiar100demo@h8', time: '2026-11-30 13:05:00', ip: '203.0.113.33', city: '深圳市', unfamiliarCity: true, familiarDevice: true, hasCurrentDevice: true, device: 'Win10-Chrome-COMMON33' },
+    { id: 'review-100', memberId: '2861033', user: 'familiar100demo@h8', time: '2026-11-30 13:05:00', ip: '203.0.113.33', city: '深圳市', unfamiliarCity: true, device: matchedDevice.device, deviceInfo: matchedDevice.deviceInfo, familiarDevices: [matchedDevice] },
     { id: 'review-missing', memberId: '2861034', user: 'missingdemo@h8', time: '2026-11-30 13:20:00', ip: '192.0.2.34', city: '未获取', deviceValid: false, device: '未获取' },
+    { id: 'review-info-mismatch', memberId: '2861035', user: 'infodemo@h8', time: '2026-11-30 13:25:00', ip: '192.0.2.35', city: '深圳市', unfamiliarCity: true, device: mismatchDevice.device, deviceInfo: 'Windows 11 / Chrome 130 / zh-CN / 1920×1080', familiarDevices: [mismatchDevice] },
   ];
   // These records are snapshots from when the demo agent line was in scope.
   const demoScope = { mode: 'agent', agentLineIds: ['DEMO-01'] };
@@ -796,8 +776,8 @@ function updateScoreUI() {
 const monitorRuleConditions = {
   S01: '当前IP不是会员常用IP，也不是注册IP',
   S02: '当前城市不属于会员常用地，或IP归属城市缺失',
-  S03: '设备号未获取或无效；或本端有常用设备，且设备号不匹配',
-  S04: '设备号有效，且本端没有可用常用设备',
+  S03: '设备号未获取、无效或不属于本端常用设备（含本端没有常用设备）',
+  S04: '本端常用设备号匹配，但本次设备信息与该设备记录不一致；任一方未采集时不判断',
   S05: '本次登录处于休眠唤醒期',
   S06: '当前IP命中生效且未加白的风险IP名单',
   S07: '当前有效设备号命中同端生效且未加白的风险设备名单',
@@ -820,11 +800,11 @@ function monitorRuleDescription(id) {
     case 'S02':
       return `城市缺失按不常用扣分。常用IP所在城市随该IP有效。${city.disabled ? '按同城次数补充认定已禁用。' : `其他城市滚动${city.days}天内同城成功登录至少${city.count}次，计数间隔至少24小时；可跨IP、跨端。`}`;
     case 'S03':
-      return '只扣设备号，不另扣设备信息。S03与S04互斥；未获取或无效走S03，不走S04。';
+      return `PC、H5、App分别判断，同端有效注册设备也算常用。命中S03时不判断S04。常用设备认定按基本配置${commonConfigValue(device)}执行。`;
     case 'S04':
-      return `只判断本端是否有可用常用设备，不要求本端从未登录。PC、H5、App分开；自动认定默认按配置${commonConfigValue(device)}。`;
+      return '只对比本端同一设备号记录的完整设备信息。本次信息或常用记录为空时，不扣S04，也不能据此直评100分。';
     case 'S05':
-      return `距上次成功登录超过${monitorV2.state.dormantDays}天认定为休眠。唤醒后${monitorV2.wakeDays}×24小时内均命中，窗口不顺延；期间不累计任何常用环境。`;
+      return `距上次成功登录满${monitorV2.state.dormantDays}天即触发。从该次登录起${monitorV2.state.wakePenaltyDays}×24小时内命中，到期那一刻不再扣，重复登录不顺延。期间不累计任何常用环境；两个天数在基本配置中分别设置。`;
     case 'S06': return monitorRiskRuleDescription('ip');
     case 'S07': return monitorRiskRuleDescription('device');
     default: return '';
@@ -837,16 +817,16 @@ function renderRules(filter = 'all') {
     return `
     <tr>
       <td>${rule.id}</td><td>${alertMonitor ? `<strong>${monitorV2.names[rule.id]}</strong>：` : ''}${(alertMonitor && monitorRuleConditions[rule.id]) || rule.condition}</td>
-      <td class="score-text score-block">${rule.score}</td><td>${alertMonitor && ['S03', 'S04'].includes(rule.id) ? 'S03／S04互斥' : rule.mode}</td><td>${alertMonitor ? monitorRuleDescription(rule.id) : rule.desc}</td>
+      <td class="score-text score-block">${rule.score}</td><td>${alertMonitor && ['S05', 'S06', 'S07'].includes(rule.id) ? '叠加' : rule.mode}</td><td>${alertMonitor ? monitorRuleDescription(rule.id) : rule.desc}</td>
     </tr>`;
   }).join('');
   const commonDeviceRow = alertMonitor && filter === 'all' ? `
     <tr>
       <td>常用设备直评</td>
-      <td>任一端有效常用设备号匹配；注册设备只在注册端参与</td>
+      <td>任一端的常用设备号和同一设备记录里的完整设备信息均匹配；注册设备只在注册端参与</td>
       <td class="score-text score-healthy">直接记100分</td>
       <td>风险项优先</td>
-      <td>未命中生效且未加白的风险IP或风险设备时，直接记100分，不再扣其他一般项；条件显示「${commonDeviceScoreCondition}」。常用设备的统计仍分端。</td>
+      <td>设备号和设备信息都匹配，且未命中生效的风险IP或风险设备，直接记100分，不再计算其他项；条件显示「${commonDeviceScoreCondition}」。常用设备的统计仍分端。</td>
     </tr>` : '';
   const thresholdRow = filter === 'all' ? `
     <tr class="alert-threshold-row">
@@ -1239,7 +1219,7 @@ function renderBreakdownRule(record, ruleName) {
     S01: record.ip,
     S02: environment.city,
     S03: record.device,
-    S04: record.revised ? record.device : environment.deviceInfo,
+    S04: environment.deviceInfo,
     S05: record.revised ? '' : environment.buildVersion,
     S06: record.ip,
     S07: record.device,
@@ -1253,12 +1233,12 @@ function renderBreakdownRule(record, ruleName) {
   if (ruleName.includes('风险设备')) {
     return `${ruleName}：<strong class="breakdown-risk-value">${record.device}</strong>`;
   }
-  return `${ruleName}：<strong class="breakdown-current-value">${currentValue}</strong>`;
+  return `${ruleName}：<strong class="breakdown-current-value">${monitorEscape(currentValue)}</strong>`;
 }
 
 function renderBreakdownCondition(ruleName, fallback) {
   const ruleId = ruleName.split(' ')[0];
-  if (alertMonitor) return fallback;
+  if (alertMonitor) return monitorEscape(fallback);
   return rules.find(rule => rule.id === ruleId)?.condition || fallback;
 }
 
@@ -1663,7 +1643,7 @@ function syncRulesFromConfig() {
   update('S01', { score: `-${scoringConfig.ipScore}` });
   update('S02', { score: `-${scoringConfig.cityScore}` });
   update('S03', { score: `-${scoringConfig.deviceIdScore}` });
-  update('S04', { score: `-${alertMonitor ? scoringConfig.newChannelScore : scoringConfig.deviceInfoScore}` });
+  update('S04', { score: `-${scoringConfig.deviceInfoScore}` });
   update('S05', { score: `-${alertMonitor ? scoringConfig.wakeScore : scoringConfig.webVersionScore}` });
   update('S06', { score: `-${scoringConfig.riskIpScore}` });
   update('S07', { score: `-${scoringConfig.riskDeviceScore}` });
@@ -1681,7 +1661,7 @@ function openScoringSettingsDialog() {
       ${row('S01', 'IP不常用', '当前IP不属于会员常用IP', configNumber('ipScore'))}
       ${row('S02', '城市不常用', '当前IP归属城市不属于会员常用城市', configNumber('cityScore'))}
       ${row('S03', '设备号不常用', '当前设备号不属于会员常用设备号', configNumber('deviceIdScore'))}
-      ${row('S04', alertMonitor ? '首次使用新端' : '设备信息不匹配', '当前设备信息无法匹配历史设备信息', configNumber(alertMonitor ? 'newChannelScore' : 'deviceInfoScore'))}
+      ${row('S04', alertMonitor ? '设备信息不符' : '设备信息不匹配', '当前设备信息无法匹配历史设备信息', configNumber('deviceInfoScore'))}
       ${row('S05', alertMonitor ? '休眠唤醒期' : 'Web号异常', 'Web号缺失或不是当前最新打包版本', configNumber(alertMonitor ? 'wakeScore' : 'webVersionScore'))}
       ${row('S06', '命中风险IP', '当前IP存在于风险IP名单', configNumber('riskIpScore'))}
       ${row('S07', '命中风险设备', '当前设备存在于风险设备名单', configNumber('riskDeviceScore'))}
@@ -1841,23 +1821,33 @@ function openMonitorConfigAudit() {
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
 }
 
+const dormancySettings = {
+  dormantDays: { prefix: 'dormantAccount', title: '休眠账号设定', label: '未登录天数（天）', help: '距上次成功登录达到此天数即算休眠，等于也算。' },
+  wakePenaltyDays: { prefix: 'wakePenalty', title: '唤醒后扣分天数', label: '扣分天数（天）', help: '从唤醒登录起按每24小时计1天，期间再次登录不顺延，到期即停止扣分。' },
+};
+
 function renderDormantAccountConfig() {
-  $('#dormantAccountBaseValue').textContent = monitorV2.state.dormantDays;
+  for (const [key, { prefix }] of Object.entries(dormancySettings)) {
+    $(`#${prefix}BaseValue`).textContent = monitorV2.state[key];
+    $(`#${prefix}DefaultValue`).textContent = monitorV2.defaultDormancy[key];
+  }
 }
 
-function openDormantAccountConfig() {
-  openDialog('休眠账号设定', `<div class="config-detail-form">
-    <label class="config-detail-label" for="dormantAccountDays">未登录天数（天）</label>
-    <div><input id="dormantAccountDays" type="number" step="1" min="1" value="${monitorV2.state.dormantDays}"><p class="field-help">距上次成功登录超过此天数才算休眠，等于不算。</p></div>
+function openDormantAccountConfig(key) {
+  const { prefix, title, label, help } = dormancySettings[key];
+  const inputId = `${prefix}Days`;
+  openDialog(title, `<div class="config-detail-form">
+    <label class="config-detail-label" for="${inputId}">${label}</label>
+    <div><input id="${inputId}" type="number" step="1" min="1" value="${monitorV2.state[key]}"><p class="field-help">${help}</p></div>
     </div><p class="config-error" id="dormantAccountError" aria-live="polite"></p>
     <div class="admin-dialog-actions"><button class="admin-btn secondary" data-dialog-cancel>取消</button><button class="admin-btn" data-save-dormant-account>保存设置</button></div>`);
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
   $('[data-save-dormant-account]').addEventListener('click', () => {
-    const value = Number($('#dormantAccountDays').value);
+    const value = Number($(`#${inputId}`).value);
     if (!isPositiveInteger(value)) { $('#dormantAccountError').textContent = '请输入大于0的整数天数。'; return; }
-    const previous = monitorV2.state.dormantDays;
-    monitorV2.state.dormantDays = value;
-    monitorV2.writeAudit('休眠账号设定', previous, value);
+    const previous = monitorV2.state[key];
+    monitorV2.state[key] = value;
+    monitorV2.writeAudit(title, previous, value);
     renderDormantAccountConfig();
     renderRules();
     closeDialog();
@@ -2376,8 +2366,11 @@ if ($('#ruleSettingsBtn')) $('#ruleSettingsBtn').addEventListener('click', openS
 if ($('#monitorParamsBtn')) $('#monitorParamsBtn').addEventListener('click', openMonitorParameters);
 if ($('#dormantAccountBaseValue')) {
   renderDormantAccountConfig();
-  $('#setDormantAccountBtn').addEventListener('click', openDormantAccountConfig);
-  $('#editDormantAccountBtn').addEventListener('click', openDormantAccountConfig);
+  for (const [key, { prefix }] of Object.entries(dormancySettings)) {
+    const control = prefix[0].toUpperCase() + prefix.slice(1);
+    $(`#set${control}Btn`).addEventListener('click', () => openDormantAccountConfig(key));
+    $(`#edit${control}Btn`).addEventListener('click', () => openDormantAccountConfig(key));
+  }
 }
 if ($('#monitorAuditBtn')) $('#monitorAuditBtn').addEventListener('click', openMonitorConfigAudit);
 if ($('#loginScoreScopeBtn')) {
