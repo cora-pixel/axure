@@ -325,10 +325,12 @@ function renderLoginEnvironmentRows(row, actionLabel) {
     ${channelRow}
     <tr><td>设备信息</td><td>${monitorEscape(environment.deviceInfo)}</td><td>构建版本</td><td>${environment.buildVersion}</td></tr>
     ${readOnlyAlerts
-      ? `<tr><td>扣分判断条件</td><td colspan="3">${monitorScoreCondition(row)}</td></tr>${alertMonitor ? `<tr><td>备注</td><td colspan="3">${monitorScoreRemark(row)}</td></tr>` : ''}`
+      ? `<tr><td>扣分判断条件</td><td colspan="3">${monitorScoreCondition(row)}</td></tr>`
       : `<tr><td>${actionLabel}</td><td>${row.control}</td><td>扣分判断条件</td><td>${row.condition}</td></tr>
     <tr><td>备注</td><td colspan="3">${row.note || '--'}</td></tr>`}`;
 }
+
+const monitorDemoDeviceInfo = 'Windows 10 / Chrome 130 / zh-CN / 1920×1080';
 
 const commonEnvironmentByMember = {
   '2795074': {
@@ -359,11 +361,11 @@ const commonEnvironmentByMember = {
   },
   '2861033': {
     ips: [['198.51.100.13', '8', '2026-11-18 11:45', '阈值命中']],
-    devices: [['Win10-Chrome-COMMON33', '8', '2026-11-18 11:45', '阈值命中']],
+    devices: [['Win10-Chrome-COMMON33', '8', '2026-11-18 11:45', '阈值命中', monitorDemoDeviceInfo]],
   },
   '2861035': {
     ips: [],
-    devices: [['Win10-Chrome-COMMON35', '3', '2026-11-20 09:15', '阈值命中']],
+    devices: [['Win10-Chrome-COMMON35', '3', '2026-11-20 09:15', '阈值命中', monitorDemoDeviceInfo]],
   },
 };
 
@@ -384,14 +386,6 @@ function monitorScoreCondition(row) {
   return alertMonitor && row.condition === commonDeviceScoreCondition ? `S00 ${commonDeviceRuleName}` : row.condition;
 }
 
-function monitorScoreRemark(row) {
-  return monitorEscape(row.scoreRemark) || '--';
-}
-
-function monitorScoreRemarkCell(row) {
-  return alertMonitor ? `<td class="score-remark">${monitorScoreRemark(row)}</td>` : '';
-}
-
 function recordMonitorLogin(row, scope = loginScoreScope, config = scoringConfig) {
   const useCityBaseline = row.unfamiliarCity === undefined && row.time && monitorKnown(row.city);
   const { common } = useCityBaseline ? monitorMemberState(row, monitorV2.epoch(row.time)) : {};
@@ -405,8 +399,7 @@ function recordMonitorLogin(row, scope = loginScoreScope, config = scoringConfig
 }
 
 if (alertMonitor) {
-  const demoDeviceInfo = 'Windows 10 / Chrome 130 / zh-CN / 1920×1080';
-  const matchedDevice = { device: 'Win10-Chrome-COMMON33', channel: 'PC', deviceInfo: demoDeviceInfo };
+  const matchedDevice = { device: 'Win10-Chrome-COMMON33', channel: 'PC', deviceInfo: monitorDemoDeviceInfo };
   const mismatchDevice = { ...matchedDevice, device: 'Win10-Chrome-COMMON35' };
   const demos = [
     { id: 'review-new-a', memberId: '2861030', user: 'reviewdemo@h8', time: '2026-11-29 23:45:00', ip: '192.0.2.30', city: '苏州市', unfamiliarCity: true },
@@ -963,8 +956,11 @@ const monitorClock = () => Math.max(Date.now(), monitorV2.epoch('2026-11-30 16:0
 const monitorEscape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const monitorStatus = row => monitorV2.state.decisions[row.id]?.status || 'pending';
 const monitorAlertIndex = () => alertMonitor ? new Map(loginAlertRows.map(row => [row.id, row])) : null;
+function monitorScoreRecordAlert(row, alertsById) {
+  return alertsById?.get(row.alertId || row.id) ?? (alertMonitor && row.alerted && !row.alertId ? row : null);
+}
 function monitorScoreRecordStatus(row, alertsById) {
-  const alert = alertsById?.get(row.alertId || row.id);
+  const alert = monitorScoreRecordAlert(row, alertsById);
   return alert ? monitorStatus(alert) : null;
 }
 const monitorHits = row => {
@@ -977,7 +973,6 @@ function bindMonitorMemberLinks(container, rows) {
     openMonitorMemberEnvironment(rows.find(row => row.memberId === button.dataset.memberEnvironment))));
 }
 
-const monitorEntityNames = { ip: 'IP', city: '城市', device: '设备号' };
 const monitorEntityKey = ({ kind, value, channel = '' }) => JSON.stringify([kind, channel, value]);
 function monitorKnown(value) {
   return value && !['未获取', '未知', '未采集', '--'].includes(value);
@@ -990,7 +985,7 @@ function monitorLoginEntities(row) {
     monitorKnown(row.ip) && { kind: 'ip', value: row.ip },
     monitorKnown(city) && { kind: 'city', value: city },
     monitorKnown(row.device) && row.deviceValid !== false && monitorKnown(channel) &&
-      { kind: 'device', value: row.device, channel },
+      { kind: 'device', value: row.device, channel, deviceInfo: row.deviceInfo },
   ].filter(Boolean);
 }
 
@@ -1000,6 +995,8 @@ function monitorMemberState(row, now = monitorClock()) {
   const common = new Map();
   const holds = new Map();
   const alerts = loginAlertRows.filter(item => item.memberId === row.memberId);
+  // Historical score-only alerts are tracked here once reviewed from the score table.
+  alerts.push(...loginScoreRows.filter(item => item.memberId === row.memberId && item.alerted && !item.revised && !item.alertId && monitorV2.state.decisions[item.id]));
   const confirmed = [];
   for (const alert of alerts) {
     const decision = monitorV2.state.decisions[alert.id];
@@ -1031,10 +1028,10 @@ function monitorMemberState(row, now = monitorClock()) {
     insert({ kind: 'ip', value }, source, count, monitorV2.epoch(last));
   }
   const storedDevices = example?.devices.map(device => [device, '—', '2026-11-18 10:00:00']) ?? base?.devices ?? [];
-  for (const [value, count, last] of storedDevices) {
+  for (const [value, count, last, , deviceInfo] of storedDevices) {
     const source = base?.registration?.device === value ? '注册' : '自动累计';
     const info = example?.deviceInfos?.[example.devices.indexOf(value)] || deviceInfoForDevice(value);
-    insert({ kind: 'device', value, channel: info.split(' / ').at(-1) }, source, count, monitorV2.epoch(last));
+    insert({ kind: 'device', value, channel: info.split(' / ').at(-1), deviceInfo }, source, count, monitorV2.epoch(last));
   }
   for (const [value, times] of example?.cityLogins ?? base?.cityLogins ?? []) {
     const city = monitorV2.cityBaseline(times.map(monitorV2.epoch), now, commonEnvironmentConfig.city);
@@ -1049,21 +1046,42 @@ function monitorMemberState(row, now = monitorClock()) {
   return { common, holds };
 }
 
+function renderMonitorCommonEnvironment(common) {
+  const groups = [
+    { kind: 'ip', title: '常用IP', registration: '注册IP', columns: ['常用IP', '归属国家／地区', '归属城市'], extra: ({ value }) => {
+      const { country, city } = ipLocation(value);
+      return [country, city];
+    } },
+    { kind: 'city', title: '常用城市', columns: ['常用城市'], extra: () => [] },
+    { kind: 'device', title: '常用设备', registration: '注册设备', columns: ['常用设备号', '渠道', '对应设备信息'],
+      extra: ({ channel, deviceInfo }) => [channel || '--', monitorKnown(deviceInfo) ? deviceInfo : '未采集'] },
+  ];
+  return groups.map(({ kind, title, registration, columns, extra }) => {
+    const headers = [...columns, '来源', '计数', '最后使用时间', '失效时间', '操作'];
+    const rows = [...common.values()].filter(entity => entity.kind === kind).map(entity => {
+      const tag = registration && entity.source === '注册' ? `<span class="common-registration-label">${registration}（永久常用）</span>` : '';
+      const additionalCells = [...extra(entity), entity.source, entity.count, monitorV2.format(entity.last),
+        entity.expiration === Infinity ? '永久' : monitorV2.format(entity.expiration)]
+        .map(value => `<td>${monitorEscape(value)}</td>`).join('');
+      return `<tr><td class="device-value">${monitorEscape(entity.value)}${tag}</td>${additionalCells}<td><button class="table-link" data-remove-environment="${monitorEscape(entity.key)}">移除</button></td></tr>`;
+    }).join('');
+    const headingId = `monitorCommon-${kind}`;
+    return `<div class="detail-section"><h3 id="${headingId}">${title}</h3><div class="monitor-alert-details">
+      <table class="mini-table" aria-labelledby="${headingId}"><thead><tr>${headers.map(label => `<th scope="col">${label}</th>`).join('')}</tr></thead>
+      <tbody>${rows || `<tr><td colspan="${headers.length}" class="empty-table-cell">暂无${title}</td></tr>`}</tbody></table>
+    </div></div>`;
+  }).join('');
+}
+
 function openMonitorMemberEnvironment(row, back = null) {
-  const { common, holds } = monitorMemberState(row);
-  const rows = [...common.values()].map(entity =>
-    `<tr><td>${monitorEntityNames[entity.kind]}</td><td class="device-value">${entity.value}</td><td>${entity.channel || '--'}</td><td>${entity.source}</td><td>${entity.count}</td><td>${monitorV2.format(entity.last)}</td><td>${entity.expiration === Infinity ? '永久' : monitorV2.format(entity.expiration)}</td><td><button class="table-link" data-remove-environment="${monitorEscape(entity.key)}">移除</button></td></tr>`).join('');
-  const held = [...holds.values()].map(item =>
-    `<tr><td>${monitorEntityNames[item.kind]}</td><td class="device-value">${item.value}</td><td>${item.channel || '--'}</td><td class="${item.abnormal ? 'score-block' : 'score-double'}">${item.abnormal ? '已确认异常' : '待确认'}</td><td>${item.alerts.map(alert => `<button class="table-link" data-linked-alert="${alert.id}">${formatLoginTime(alert.time)}</button>`).join(' ')}</td></tr>`).join('');
+  const { common } = monitorMemberState(row);
   openDialog('会员常用环境', `
     <div class="environment-account"><span>会员ID／账号</span><strong>${row.memberId}／${row.user}</strong></div>
-    <div class="detail-section"><h3>常用IP、城市和设备</h3><div class="monitor-alert-details"><table class="mini-table"><thead><tr><th>类型</th><th>值</th><th>渠道</th><th>来源</th><th>计数</th><th>最后使用时间</th><th>失效时间</th><th>操作</th></tr></thead><tbody>${rows || '<tr><td colspan="8">暂无常用环境</td></tr>'}</tbody></table></div></div>
-    <div class="detail-section"><h3>待确认及已确认异常环境</h3><table class="mini-table"><thead><tr><th>类型</th><th>值</th><th>渠道</th><th>状态</th><th>对应告警</th></tr></thead><tbody>${held || '<tr><td colspan="5">暂无标记</td></tr>'}</tbody></table></div>
+    <div id="monitorCommonEnvironment">${renderMonitorCommonEnvironment(common)}</div>
     <div class="admin-dialog-actions">${back ? '<button class="admin-btn secondary" data-back-score-detail>返回评分明细</button>' : ''}<button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
   $('#adminDialog').classList.add('score-detail-dialog');
   $$('[data-remove-environment]').forEach(button => button.addEventListener('click', () =>
     removeMonitorEnvironment(row, common.get(button.dataset.removeEnvironment), back)));
-  $$('[data-linked-alert]').forEach(button => button.addEventListener('click', () => openLoginAlertDetail(button.dataset.linkedAlert)));
   $('[data-back-score-detail]')?.addEventListener('click', back);
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
 }
@@ -1101,7 +1119,20 @@ function renderMonitorLoginAlerts(rows) {
   bindMonitorMemberLinks($('#loginAlertTableBody'), rows);
 }
 
-function reviewMonitorAlert(row, action) {
+function renderMonitorReviewButton(row) {
+  if (!row) return '';
+  const status = monitorStatus(row);
+  const action = ['normal', 'abnormal'].includes(status) ? 'abnormal' : 'normal';
+  const label = status === 'abnormal' ? '已标记异常' : action === 'abnormal' ? '标记异常' : '确认正常';
+  return `<button class="admin-btn secondary" data-review-action="${action}"${status === 'abnormal' ? ' disabled' : ''}>${label}</button>`;
+}
+
+function bindMonitorReviewButton(row, reopen) {
+  const button = $('[data-review-action]');
+  button?.addEventListener('click', () => reviewMonitorAlert(row, button.dataset.reviewAction, reopen));
+}
+
+function reviewMonitorAlert(row, action, reopen) {
   const markAbnormal = action === 'abnormal';
   const canReview = () => markAbnormal ? monitorStatus(row) === 'normal' : ['pending', 'ignored'].includes(monitorStatus(row));
   if (!canReview()) return;
@@ -1110,9 +1141,9 @@ function reviewMonitorAlert(row, action) {
     <p class="detail-help">${markAbnormal ? '撤销本笔告警确认正常后新增的常用环境，本笔登录的IP、城市和设备号永久不累计常用。不改变原评分或账号状态。' : '只解除本笔告警的环境标记，并把符合条件的IP和设备纳入常用。风险名单和其他未解除的标记仍优先。'}</p>
     <div class="admin-form">${markAbnormal ? '' : '<label for="monitorVerifyMethod">核实方式 *</label><select id="monitorVerifyMethod"><option value="">请选择</option><option>联系本人</option><option>核对资料</option></select>'}<label for="monitorReviewNote">${markAbnormal ? '标记原因' : '备注'} *</label><textarea id="monitorReviewNote" maxlength="300"></textarea></div>
     <p class="config-error" id="monitorReviewError" aria-live="polite"></p><div class="admin-dialog-actions"><button class="admin-btn secondary" data-review-back>取消</button><button class="admin-btn" data-save-review>确认</button></div>`);
-  $('[data-review-back]').addEventListener('click', () => openLoginAlertDetail(row.id));
+  $('[data-review-back]').addEventListener('click', reopen);
   $('[data-save-review]').addEventListener('click', () => {
-    if (!canReview()) return openLoginAlertDetail(row.id);
+    if (!canReview()) return reopen();
     const method = $('#monitorVerifyMethod')?.value || '';
     const note = $('#monitorReviewNote').value.trim();
     if (!note || (!markAbnormal && !method)) {
@@ -1122,7 +1153,7 @@ function reviewMonitorAlert(row, action) {
     monitorV2.recordReview(row.id, { status: action, method, note, time: monitorClock(), by: 'Cora' });
     renderFilteredLoginAlerts();
     renderFilteredScoreRecords();
-    openLoginAlertDetail(row.id);
+    reopen();
   });
 }
 
@@ -1147,7 +1178,7 @@ function renderLoginAlerts(rows = loginAlertRows) {
     const selectCell = readOnlyAlerts ? '' : `<td><input type="checkbox" class="login-alert-select" data-alert-id="${row.id}" aria-label="选择${row.user}的登录告警"></td>`;
     const verifyButton = readOnlyAlerts ? '' : `<button class="table-link" data-login-alert-verify="${row.id}">手动验证</button>`;
     const operationCells = readOnlyAlerts ? '' : `<td>${row.control}</td><td class="record-note">${row.note || '--'}</td><td><span class="alert-record-status ${row.status === '验证失败' ? 'failed' : row.status === '验证通过' ? 'closed' : 'pending'}">${row.status}</span></td>`;
-    return `<tr>${selectCell}<td>${row.memberId}</td><td>${row.user}</td><td>${formatLoginTime(row.time)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-login-value' : ''}">${row.ip}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-login-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td class="score-condition">${row.condition}</td>${operationCells}<td>${renderAccountStatus(row.memberId)}</td>${monitorScoreRemarkCell(row)}<td><button class="table-link" data-login-alert-detail="${row.id}">评分明细</button>${verifyButton}</td></tr>`;
+    return `<tr>${selectCell}<td>${row.memberId}</td><td>${row.user}</td><td>${formatLoginTime(row.time)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-login-value' : ''}">${row.ip}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-login-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td class="score-condition">${row.condition}</td>${operationCells}<td>${renderAccountStatus(row.memberId)}</td><td><button class="table-link" data-login-alert-detail="${row.id}">评分明细</button>${verifyButton}</td></tr>`;
   }).join('');
   if (!sortedRows.length) $('#loginAlertTableBody').innerHTML = `<tr><td colspan="${alertMonitor ? 10 : readOnlyAlerts ? 9 : 13}" class="empty-table-cell">暂无数据</td></tr>`;
   $('#loginAlertTotal').textContent = sortedRows.length;
@@ -1244,11 +1275,7 @@ function openLoginAlertDetail(alertId) {
   const verifyButton = readOnlyAlerts ? '' : `<button class="admin-btn secondary" data-alert-verify="${alert.id}">手动验证</button>`;
   const verificationStatus = readOnlyAlerts ? '' : `<div><span>验证状态</span><strong class="alert-record-status ${alert.status === '验证失败' ? 'failed' : alert.status === '验证通过' ? 'closed' : 'pending'}">${alert.status}</strong></div>`;
   const breakdownRows = alert.breakdown.map((item, index) => `<tr><td>${index + 1}</td><td>${renderBreakdownRule(alert, item[0])}</td><td>${renderBreakdownCondition(item[0], item[1])}</td><td>${item[2]}</td></tr>`).join('');
-  const reviewStatus = alertMonitor ? monitorStatus(alert) : null;
-  const reviewAction = reviewStatus === 'normal' || reviewStatus === 'abnormal' ? 'abnormal' : 'normal';
-  const reviewButton = alertMonitor
-    ? `<button class="admin-btn secondary" data-review-action="${reviewAction}"${reviewStatus === 'abnormal' ? ' disabled' : ''}>${reviewStatus === 'abnormal' ? '已标记异常' : reviewAction === 'abnormal' ? '标记异常' : '确认正常'}</button>`
-    : '';
+  const reviewButton = alertMonitor ? renderMonitorReviewButton(alert) : '';
   openDialog('登录评分告警明细', `
     <div class="detail-summary login-alert-summary"><div><span>会员ID／账号</span><strong>${alert.memberId}／${alert.user}</strong></div><div><span>登录时间</span><strong>${formatLoginTime(alert.time)}</strong></div><div><span>本次评分</span><strong class="${scoreClass(alert.score)}">${alert.score}</strong></div>${verificationStatus}</div>
     <div class="detail-section"><h3>本次登录环境</h3><table class="mini-table"><tbody>${renderLoginEnvironmentRows(alert, '控制结果')}</tbody></table></div>
@@ -1257,8 +1284,7 @@ function openLoginAlertDetail(alertId) {
     <div class="admin-dialog-actions">${reviewButton}${verifyButton}<button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
   $('#adminDialog').classList.add('score-detail-dialog');
   $('[data-view-user-common]').addEventListener('click', () => openUserCommonEnvironmentDialog(alert, 'alert'));
-  const review = $('[data-review-action]');
-  review?.addEventListener('click', () => reviewMonitorAlert(alert, review.dataset.reviewAction));
+  if (alertMonitor) bindMonitorReviewButton(alert, () => openLoginAlertDetail(alertId));
   if (!readOnlyAlerts) $('[data-alert-verify]').addEventListener('click', () => openLoginAlertVerifyDialog(alert.id));
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
 }
@@ -1272,9 +1298,9 @@ function renderScoreRecords(rows = loginScoreRows, alertsById = monitorAlertInde
     const reviewCell = alertMonitor ? `<td>${monitorV2.states[monitorScoreRecordStatus(row, alertsById)] || '—'}</td>` : '';
     const noteCell = readOnlyAlerts ? '' : `<td class="record-note">${row.note || '--'}</td>`;
     const verifyButton = canVerify ? `<button class="table-link" data-score-record-verify="${row.id}">手动验证</button>` : '';
-    return `<tr>${selectCell}<td>${alertMonitor ? monitorMemberLink(row) : row.memberId}</td><td>${row.user}</td><td>${formatLoginTime(row.time)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-login-value' : ''}">${row.ip}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-login-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td class="score-condition">${alertMonitor ? monitorHits(row) : row.condition}</td>${statusCell}<td>${renderAccountStatus(row.memberId)}</td>${reviewCell}${noteCell}${monitorScoreRemarkCell(row)}<td><button class="table-link" data-score-record-detail="${row.id}">评分明细</button>${verifyButton}</td></tr>`;
+    return `<tr>${selectCell}<td>${alertMonitor ? monitorMemberLink(row) : row.memberId}</td><td>${row.user}</td><td>${formatLoginTime(row.time)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-login-value' : ''}">${row.ip}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-login-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td class="score-condition">${alertMonitor ? monitorHits(row) : row.condition}</td>${statusCell}<td>${renderAccountStatus(row.memberId)}</td>${reviewCell}${noteCell}<td><button class="table-link" data-score-record-detail="${row.id}">评分明细</button>${verifyButton}</td></tr>`;
   }).join('');
-  if (!sortedRows.length) $('#scoreRecordTableBody').innerHTML = `<tr><td colspan="${alertMonitor ? 11 : readOnlyAlerts ? 9 : 12}" class="empty-table-cell">暂无数据</td></tr>`;
+  if (!sortedRows.length) $('#scoreRecordTableBody').innerHTML = `<tr><td colspan="${alertMonitor ? 10 : readOnlyAlerts ? 9 : 12}" class="empty-table-cell">暂无数据</td></tr>`;
   $('#scoreRecordTotal').textContent = sortedRows.length;
   if (alertMonitor) bindMonitorMemberLinks($('#scoreRecordTableBody'), sortedRows);
   $$('[data-score-record-detail]').forEach(button => button.addEventListener('click', () => openScoreRecordDetail(button.dataset.scoreRecordDetail)));
@@ -1331,6 +1357,7 @@ function renderFilteredScoreRecords() {
 
 function openScoreRecordDetail(recordId) {
   const record = loginScoreRows.find(item => item.id === recordId);
+  const alert = monitorScoreRecordAlert(record, monitorAlertIndex());
   const verificationStatus = readOnlyAlerts ? '' : `<div><span>状态</span><strong class="alert-record-status ${record.disposition === '验证失败' ? 'failed' : record.disposition === '待验证' ? 'pending' : 'closed'}">${record.disposition === '无需处置' ? '正常' : record.disposition}</strong></div>`;
   const breakdownRows = record.breakdown.length
     ? record.breakdown.map((item, index) => `<tr><td>${index + 1}</td><td>${renderBreakdownRule(record, item[0])}</td><td>${renderBreakdownCondition(item[0], item[1])}</td><td>${item[2]}</td></tr>`).join('')
@@ -1339,10 +1366,11 @@ function openScoreRecordDetail(recordId) {
     <div class="detail-summary login-alert-summary"><div><span>会员ID／账号</span><strong>${record.memberId}／${record.user}</strong></div><div><span>登录时间</span><strong>${formatLoginTime(record.time)}</strong></div><div><span>本次评分</span><strong class="${scoreClass(record.score)}">${record.score}</strong></div>${verificationStatus}</div>
     <div class="detail-section"><h3>本次登录环境</h3><table class="mini-table"><tbody>${renderLoginEnvironmentRows(record, '建议动作')}</tbody></table></div>
     <div class="detail-section"><div class="detail-section-head"><h3>本次评分明细</h3><button class="table-link" data-view-user-common>查看用户常用环境</button></div><table class="mini-table"><thead><tr><th>顺序</th><th>规则</th><th>命中内容</th><th>扣分</th></tr></thead><tbody>${breakdownRows}</tbody></table></div>
-    ${alertMonitor ? '' : renderScoreVerificationSection(record)}
-    <div class="admin-dialog-actions"><button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
+    ${alert ? renderMonitorReviewHistory(alert) : alertMonitor ? '' : renderScoreVerificationSection(record)}
+    <div class="admin-dialog-actions">${renderMonitorReviewButton(alert)}<button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
   $('#adminDialog').classList.add('score-detail-dialog');
   $('[data-view-user-common]').addEventListener('click', () => openUserCommonEnvironmentDialog(record, 'score'));
+  if (alert) bindMonitorReviewButton(alert, () => openScoreRecordDetail(recordId));
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
 }
 

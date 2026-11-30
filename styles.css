@@ -425,7 +425,6 @@ main { padding: 20px; }
 [data-readonly-alerts] .login-alert-table td:nth-child(7) { text-align: left; }
 [data-alert-monitor] .login-alert-table { min-width: 1510px; }
 [data-alert-monitor] .login-alert-table th:nth-child(9) { width: 180px; }
-[data-alert-monitor] .login-alert-table td.score-remark { text-align: left; overflow-wrap: anywhere; }
 [data-alert-monitor] .monitor-alert-review-table { min-width: 1275px; }
 [data-alert-monitor] .monitor-alert-review-table th:nth-child(1) { width: 72px; }
 [data-alert-monitor] .monitor-alert-review-table th:nth-child(2) { width: 126px; }
@@ -444,10 +443,11 @@ main { padding: 20px; }
 [data-alert-monitor] .monitor-alert-review-table td:nth-child(9) { text-align: left; }
 [data-alert-monitor] .monitor-score-record-table th:nth-child(8),
 [data-alert-monitor] .monitor-score-record-table th:nth-child(9) { width: 90px; }
-[data-alert-monitor] .monitor-score-record-table th:nth-child(10) { width: 180px; }
+[data-alert-monitor] .monitor-score-record-table { min-width: 1320px; }
 [data-alert-monitor] .score-detail-dialog .admin-dialog-actions { flex-wrap: wrap; }
 .monitor-alert-details { overflow-x: auto; }
 .monitor-alert-details table { min-width: 820px; }
+#monitorCommonEnvironment .empty-table-cell { text-align: center; color: #6c7d84; }
 .score-record-table { min-width: 2034px; }
 .score-record-table th:nth-child(1) { width: 44px; }
 .score-record-table th:nth-child(2) { width: 82px; }
