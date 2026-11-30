@@ -25,6 +25,15 @@ const monitorV2 = (() => {
     state.audit.unshift({ title, before, after, time, by: 'Cora' });
     persist();
   };
+  function reviewHistory(id) {
+    const current = state.decisions[id];
+    return current ? current.history ?? [current] : [];
+  }
+
+  function recordReview(id, decision) {
+    state.decisions[id] = { ...decision, history: [...reviewHistory(id), decision] };
+    persist();
+  }
 
   function wakeWindow(previous, time, start = null, threshold = state.dormantDays) {
     if (start !== null && time >= start && time < start + wakeDays * day) return start;
@@ -58,5 +67,5 @@ const monitorV2 = (() => {
   function canCount({ wake, alerted, held, risk, whitelisted, time, previousCount }) {
     return !(wake || alerted || held || risk || whitelisted) && (previousCount == null || time - previousCount >= day);
   }
-  return { day, wakeDays, epoch, format, defaults, names, states, state, persist, writeAudit, wakeWindow, score, canCount };
+  return { day, wakeDays, epoch, format, defaults, names, states, state, persist, writeAudit, reviewHistory, recordReview, wakeWindow, score, canCount };
 })();

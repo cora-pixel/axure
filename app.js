@@ -1119,22 +1119,38 @@ function renderMonitorLoginAlerts(rows) {
   bindMonitorMemberLinks($('#loginAlertTableBody'), rows);
 }
 
-function reviewMonitorAlert(row) {
-  openDialog('确认正常', `
+function reviewMonitorAlert(row, action) {
+  const markAbnormal = action === 'abnormal';
+  const canReview = () => markAbnormal ? monitorStatus(row) === 'normal' : ['pending', 'ignored'].includes(monitorStatus(row));
+  if (!canReview()) return;
+  openDialog(markAbnormal ? '标记异常' : '确认正常', `
     <div class="environment-account"><span>会员／登录时间</span><strong>${row.user}／${formatLoginTime(row.time)}</strong></div>
-    <p class="detail-help">只解除本笔告警的环境标记，并把符合条件的IP和设备纳入常用。风险名单和其他未解除的标记仍优先。</p>
-    <div class="admin-form"><label for="monitorVerifyMethod">核实方式 *</label><select id="monitorVerifyMethod"><option value="">请选择</option><option>联系本人</option><option>核对资料</option></select><label for="monitorReviewNote">备注 *</label><textarea id="monitorReviewNote" maxlength="300"></textarea></div>
+    <p class="detail-help">${markAbnormal ? '撤销本笔告警确认正常后新增的常用环境，本笔登录的IP、城市和设备号永久不累计常用。不改变原评分或账号状态。' : '只解除本笔告警的环境标记，并把符合条件的IP和设备纳入常用。风险名单和其他未解除的标记仍优先。'}</p>
+    <div class="admin-form">${markAbnormal ? '' : '<label for="monitorVerifyMethod">核实方式 *</label><select id="monitorVerifyMethod"><option value="">请选择</option><option>联系本人</option><option>核对资料</option></select>'}<label for="monitorReviewNote">${markAbnormal ? '标记原因' : '备注'} *</label><textarea id="monitorReviewNote" maxlength="300"></textarea></div>
     <p class="config-error" id="monitorReviewError" aria-live="polite"></p><div class="admin-dialog-actions"><button class="admin-btn secondary" data-review-back>取消</button><button class="admin-btn" data-save-review>确认</button></div>`);
   $('[data-review-back]').addEventListener('click', () => openLoginAlertDetail(row.id));
   $('[data-save-review]').addEventListener('click', () => {
-    const method = $('#monitorVerifyMethod').value;
+    if (!canReview()) return openLoginAlertDetail(row.id);
+    const method = $('#monitorVerifyMethod')?.value || '';
     const note = $('#monitorReviewNote').value.trim();
-    if (!method || !note) { $('#monitorReviewError').textContent = '请选择核实方式并填写备注。'; return; }
-    monitorV2.state.decisions[row.id] = { status: 'normal', method, note, time: monitorClock(), by: 'Cora' };
-    monitorV2.persist();
+    if (!note || (!markAbnormal && !method)) {
+      $('#monitorReviewError').textContent = markAbnormal ? '请填写标记原因。' : '请选择核实方式并填写备注。';
+      return;
+    }
+    monitorV2.recordReview(row.id, { status: action, method, note, time: monitorClock(), by: 'Cora' });
     renderFilteredLoginAlerts();
     openLoginAlertDetail(row.id);
   });
+}
+
+function openMonitorReviewHistory(row) {
+  const entries = [...monitorV2.reviewHistory(row.id)].reverse();
+  const historyRows = entries.map(entry =>
+    `<tr><td>${entry.status === 'abnormal' ? '标记异常' : monitorV2.states[entry.status]}</td><td>${monitorEscape(entry.by)}</td><td>${monitorV2.format(entry.time)}</td><td>${monitorEscape(entry.method) || '--'}</td><td class="score-condition">${monitorEscape(entry.note) || '--'}</td></tr>`).join('');
+  openDialog('处理记录', `<div class="detail-section"><table class="mini-table"><thead><tr><th>处理操作</th><th>操作人</th><th>处理时间</th><th>核实方式</th><th>备注／原因</th></tr></thead><tbody>${historyRows || '<tr><td colspan="5">暂无处理记录</td></tr>'}</tbody></table></div>
+    <div class="admin-dialog-actions"><button class="admin-btn secondary" data-review-back>返回告警明细</button><button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
+  $('[data-review-back]').addEventListener('click', () => openLoginAlertDetail(row.id));
+  $('[data-dialog-cancel]').addEventListener('click', closeDialog);
 }
 
 function renderLoginAlerts(rows = loginAlertRows) {
@@ -1226,10 +1242,12 @@ function openLoginAlertDetail(alertId) {
   const verificationStatus = readOnlyAlerts ? '' : `<div><span>验证状态</span><strong class="alert-record-status ${alert.status === '验证失败' ? 'failed' : alert.status === '验证通过' ? 'closed' : 'pending'}">${alert.status}</strong></div>`;
   const breakdownRows = alert.breakdown.map((item, index) => `<tr><td>${index + 1}</td><td>${renderBreakdownRule(alert, item[0])}</td><td>${renderBreakdownCondition(item[0], item[1])}</td><td>${item[2]}</td></tr>`).join('');
   const decision = alertMonitor ? monitorV2.state.decisions[alert.id] : null;
-  const reviewSummary = alertMonitor ? `<div class="detail-section"><h3>告警处理</h3><table class="mini-table"><tbody><tr><td>处理状态</td><td>${monitorV2.states[monitorStatus(alert)]}</td><td>环境累计</td><td>${monitorStatus(alert) === 'normal' ? '已解除本笔标记' : monitorStatus(alert) === 'abnormal' ? '永久不累计' : '待确认，不累计'}</td></tr>
+  const reviewStatus = alertMonitor ? monitorStatus(alert) : null;
+  const reviewAction = reviewStatus === 'normal' || reviewStatus === 'abnormal' ? 'abnormal' : 'normal';
+  const reviewSummary = alertMonitor ? `<div class="detail-section"><div class="detail-section-head"><h3>告警处理</h3><button class="table-link" data-review-history>处理记录</button></div><table class="mini-table"><tbody><tr><td>处理状态</td><td>${monitorV2.states[reviewStatus]}</td><td>环境累计</td><td>${reviewStatus === 'normal' ? '已解除本笔标记' : reviewStatus === 'abnormal' ? '永久不累计' : '待确认，不累计'}</td></tr>
     ${decision ? `<tr><td>操作人／时间</td><td>${decision.by}／${monitorV2.format(decision.time)}</td><td>核实方式</td><td>${monitorEscape(decision.method) || '--'}</td></tr><tr><td>备注</td><td colspan="3">${monitorEscape(decision.note) || '--'}</td></tr>` : ''}</tbody></table></div>` : '';
   const reviewButton = alertMonitor
-    ? `<button class="admin-btn secondary" data-review-action="normal"${['pending', 'ignored'].includes(monitorStatus(alert)) ? '' : ' disabled'}>确认正常</button>`
+    ? `<button class="admin-btn secondary" data-review-action="${reviewAction}"${reviewStatus === 'abnormal' ? ' disabled' : ''}>${reviewStatus === 'abnormal' ? '已标记异常' : reviewAction === 'abnormal' ? '标记异常' : '确认正常'}</button>`
     : '';
   openDialog('登录评分告警明细', `
     <div class="detail-summary login-alert-summary"><div><span>会员ID／账号</span><strong>${alert.memberId}／${alert.user}</strong></div><div><span>登录时间</span><strong>${formatLoginTime(alert.time)}</strong></div><div><span>本次评分</span><strong class="${scoreClass(alert.score)}">${alert.score}</strong></div>${verificationStatus}</div>
@@ -1239,7 +1257,9 @@ function openLoginAlertDetail(alertId) {
     <div class="admin-dialog-actions">${reviewButton}${verifyButton}<button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
   $('#adminDialog').classList.add('score-detail-dialog');
   $('[data-view-user-common]').addEventListener('click', () => openUserCommonEnvironmentDialog(alert, 'alert'));
-  $('[data-review-action="normal"]')?.addEventListener('click', () => reviewMonitorAlert(alert));
+  const review = $('[data-review-action]');
+  review?.addEventListener('click', () => reviewMonitorAlert(alert, review.dataset.reviewAction));
+  $('[data-review-history]')?.addEventListener('click', () => openMonitorReviewHistory(alert));
   if (!readOnlyAlerts) $('[data-alert-verify]').addEventListener('click', () => openLoginAlertVerifyDialog(alert.id));
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
 }
