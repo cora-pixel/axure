@@ -19,8 +19,6 @@ const scoringConfig = {
   alertThreshold: 60,
 };
 
-let loginScoreScope = { mode: 'agent', agentLineIds: [] };
-
 const riskTgidConfig = {
   baseValue: '',
   defaultValue: '',
@@ -30,6 +28,8 @@ const riskTgidConfig = {
 };
 
 const alertMonitor = document.body.hasAttribute('data-alert-monitor');
+const monitorDemoAgentName = 'cora001';
+let loginScoreScope = { mode: 'agent', agentLineIds: alertMonitor ? [monitorDemoAgentName] : [] };
 if (alertMonitor) {
   Object.assign(scoringConfig, monitorV2.defaults, monitorV2.state.scoring);
 }
@@ -417,9 +417,9 @@ if (alertMonitor) {
     { id: 'review-info-mismatch', memberId: '2861035', user: 'infodemo@h8', time: '2026-11-30 13:25:00', ip: '192.0.2.35', city: '深圳市', unfamiliarCity: true, device: mismatchDevice.device, deviceInfo: 'Windows 11 / Chrome 130 / zh-CN / 1920×1080', familiarDevices: [mismatchDevice] },
   ];
   // These records are snapshots from when the demo agent line was in scope.
-  const demoScope = { mode: 'agent', agentLineIds: ['DEMO-01'] };
+  const demoScope = { mode: 'agent', agentLineIds: [monitorDemoAgentName] };
   for (const scenario of demos) {
-    const row = { revised: true, channel: 'PC', deviceValid: true, unfamiliarIp: true, agentLine: 'DEMO-01', device: `Win10-Chrome-DEMO-${scenario.id}`, ...scenario };
+    const row = { revised: true, channel: 'PC', deviceValid: true, unfamiliarIp: true, agentLine: monitorDemoAgentName, device: `Win10-Chrome-DEMO-${scenario.id}`, ...scenario };
     recordMonitorLogin(row, demoScope, monitorV2.defaults);
   }
 }
@@ -1688,9 +1688,10 @@ function openScoringSettingsDialog() {
 
 function renderLoginScoreScope() {
   const { mode, agentLineIds } = loginScoreScope;
+  const agents = alertMonitor ? agentLineIds.join('、') : `${agentLineIds.length}条`;
   $('#loginScoreScopeSummary').textContent = mode === 'all'
     ? '全部用户'
-    : agentLineIds.length ? `指定代理线（${agentLineIds.length}条）` : '指定代理线（未配置，不评分）';
+    : `指定代理线（${agentLineIds.length ? agents : '未配置，不评分'}）`;
 }
 
 function openLoginScoreScopeDialog() {
@@ -1704,7 +1705,7 @@ function openLoginScoreScopeDialog() {
         </div>
       </div>
       <div data-login-score-agent-fields>
-        <div class="admin-form"><label for="loginScoreAgentLineIds">代理线 ID</label><textarea id="loginScoreAgentLineIds" placeholder="每行一个，也可用逗号分隔"></textarea></div>
+        <div class="admin-form"><label for="loginScoreAgentLineIds">${alertMonitor ? '代理名称' : '代理线 ID'}</label><textarea id="loginScoreAgentLineIds" placeholder="${alertMonitor ? `如：${monitorDemoAgentName}。每行一个，也可用逗号分隔` : '每行一个，也可用逗号分隔'}"></textarea></div>
       </div>
       <p class="config-help" id="loginScoreScopeImpact"></p>
       <p class="config-help">${alertMonitor ? '仅对保存后的新登录生效。' : '仅适用于保存后的新登录。历史记录补算仍按实际评分规则和告警阈值处理。'}</p>

@@ -313,6 +313,7 @@ main { padding: 20px; }
 .account-page-head { min-height: 60px; display: flex; align-items: center; justify-content: space-between; margin-top: 8px; padding: 8px 12px; background: #f5f6ef; border: 1px solid #5d9185; }
 .account-page-head h1 { margin: 0; color: #314e75; font-size: 18px; }
 .account-page-head p { margin: 4px 0 0; color: #6c7d84; font-size: 12px; }
+[data-alert-monitor] #loginScoreScopeSummary { overflow-wrap: anywhere; }
 .alert-model-note { padding: 8px 12px; color: #2f5c53; background: #edf7f3; border: 1px solid #78aa9c; border-top: 0; font-size: 12px; line-height: 1.5; }
 .account-head-actions { display: flex; align-items: center; gap: 12px; }
 .scoring-settings-head,
