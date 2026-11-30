@@ -1104,13 +1104,8 @@ function renderMonitorLoginAlerts(rows) {
   const sorted = rows.filter(row => status === 'all' || status === monitorStatus(row)).sort((a, b) => b.time.localeCompare(a.time));
   $('#loginAlertTableBody').innerHTML = sorted.map(row => {
     const state = monitorStatus(row);
-    const waiting = ['pending', 'ignored'].includes(state);
-    const age = monitorClock() - monitorV2.epoch(row.time);
-    const elapsed = Math.max(0, Math.floor(age / 60000));
-    const overdue = waiting && age > monitorV2.day;
-    const duration = waiting ? `${Math.floor(elapsed / 60)}小时${elapsed % 60}分` : '--';
-    return `<tr><td>${monitorMemberLink(row)}</td><td>${row.user}</td><td>${formatLoginTime(row.time)}</td><td>${loginChannel(row)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-login-value' : ''}">${row.ip}</td><td>${row.city ?? cityForIp(row.ip)}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-login-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td class="score-condition">${monitorHits(row)}</td><td>${monitorV2.states[state]}</td><td class="${overdue ? 'score-text score-block' : ''}">${duration}</td><td><button class="table-link" data-login-alert-detail="${row.id}">告警明细</button></td></tr>`;
-  }).join('') || '<tr><td colspan="12" class="empty-table-cell">暂无数据</td></tr>';
+    return `<tr><td>${monitorMemberLink(row)}</td><td>${row.user}</td><td>${formatLoginTime(row.time)}</td><td>${loginChannel(row)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-login-value' : ''}">${row.ip}</td><td>${row.city ?? cityForIp(row.ip)}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-login-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td class="score-condition">${monitorHits(row)}</td><td>${monitorV2.states[state]}</td><td><button class="table-link" data-login-alert-detail="${row.id}">告警明细</button></td></tr>`;
+  }).join('') || '<tr><td colspan="11" class="empty-table-cell">暂无数据</td></tr>';
   $('#loginAlertTotal').textContent = sorted.length;
   const pendingCount = loginAlertRows.filter(row => ['pending', 'ignored'].includes(monitorStatus(row))).length;
   for (const id of ['loginAlertTabBadge', 'accountAlertBadge']) {
