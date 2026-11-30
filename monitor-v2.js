@@ -55,8 +55,7 @@ const monitorV2 = (() => {
     const matchesInfo = device => Boolean(currentInfo) && completeDeviceInfo(device.deviceInfo) === currentInfo;
     const riskDevice = validDevice && row.riskDevice;
     if (!row.riskIp && !riskDevice && matchingDevices.some(matchesInfo)) {
-      return { score: 100, condition: '使用常用设备号', alerted: false, breakdown: [],
-        scoreRemark: row.unfamiliarIp && row.unfamiliarCity && row.city && !['未知', '未获取'].includes(row.city) ? '常用设备、陌生环境' : '' };
+      return { score: 100, condition: '使用常用设备号', alerted: false, breakdown: [] };
     }
     const breakdown = [];
     const add = (id, reason, value) => breakdown.push([`${id} ${names[id]}`, reason, `-${value}`]);

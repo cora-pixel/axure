@@ -320,7 +320,7 @@ function renderLoginEnvironmentRows(row, actionLabel) {
     ${channelRow}
     <tr><td>设备信息</td><td>${monitorEscape(environment.deviceInfo)}</td><td>构建版本</td><td>${environment.buildVersion}</td></tr>
     ${readOnlyAlerts
-      ? `<tr><td>扣分判断条件</td><td colspan="3">${row.condition}</td></tr>${alertMonitor ? `<tr><td>备注</td><td colspan="3">${monitorScoreRemark(row)}</td></tr>` : ''}`
+      ? `<tr><td>扣分判断条件</td><td colspan="3">${monitorScoreCondition(row)}</td></tr>${alertMonitor ? `<tr><td>备注</td><td colspan="3">${monitorScoreRemark(row)}</td></tr>` : ''}`
       : `<tr><td>${actionLabel}</td><td>${row.control}</td><td>扣分判断条件</td><td>${row.condition}</td></tr>
     <tr><td>备注</td><td colspan="3">${row.note || '--'}</td></tr>`}`;
 }
@@ -373,12 +373,14 @@ const commonEnvironmentDisplayByUser = {
 };
 
 const commonDeviceScoreCondition = '使用常用设备号';
+const commonDeviceRuleName = '常用设备跳过验证';
+
+function monitorScoreCondition(row) {
+  return alertMonitor && row.condition === commonDeviceScoreCondition ? `S00 ${commonDeviceRuleName}` : row.condition;
+}
 
 function monitorScoreRemark(row) {
-  if (row.revised) return row.scoreRemark || '--';
-  if (row.device === '未获取') return '设备号缺失,设备号和设备信息不扣分';
-  if (row.score === 100 && row.condition === commonDeviceScoreCondition) return '使用常用设备号，直接计100分';
-  return '--';
+  return monitorEscape(row.scoreRemark) || '--';
 }
 
 function monitorScoreRemarkCell(row) {
@@ -824,7 +826,7 @@ function renderRules(filter = 'all') {
   const commonDeviceRow = alertMonitor && filter === 'all' ? `
     <tr>
       <td>S00</td>
-      <td><strong>常用设备跳过验证</strong></td>
+      <td><strong>${commonDeviceRuleName}</strong></td>
       <td class="score-text score-healthy">直接记100分</td>
       <td>风险项优先</td>
       <td>设备号和完整设备信息都匹配同一条常用设备记录，且未命中风险 IP 或风险设备，直接记100分，不再计算其他项。常用设备可跨端匹配，注册设备仅限注册端。</td>
@@ -975,7 +977,7 @@ function monitorScoreRecordStatus(row, alertsById) {
 }
 const monitorHits = row => {
   const hits = row.breakdown.map(([rule, , score]) => `${rule} ${score}`).join('；');
-  return hits ? (row.revised ? '' : '历史：') + hits : row.condition;
+  return hits ? (row.revised ? '' : '历史：') + hits : monitorScoreCondition(row);
 };
 const monitorMemberLink = row => `<button class="table-link" data-member-environment="${row.memberId}" aria-label="查看会员${row.memberId}常用环境">${row.memberId}</button>`;
 function bindMonitorMemberLinks(container, rows) {
@@ -1348,7 +1350,7 @@ function openScoreRecordDetail(recordId) {
   const verificationStatus = readOnlyAlerts ? '' : `<div><span>状态</span><strong class="alert-record-status ${record.disposition === '验证失败' ? 'failed' : record.disposition === '待验证' ? 'pending' : 'closed'}">${record.disposition === '无需处置' ? '正常' : record.disposition}</strong></div>`;
   const breakdownRows = record.breakdown.length
     ? record.breakdown.map((item, index) => `<tr><td>${index + 1}</td><td>${renderBreakdownRule(record, item[0])}</td><td>${renderBreakdownCondition(item[0], item[1])}</td><td>${item[2]}</td></tr>`).join('')
-    : `<tr><td colspan="4">${record.condition === commonDeviceScoreCondition ? commonDeviceScoreCondition : '本次登录未命中扣分规则'}</td></tr>`;
+    : `<tr><td colspan="4">${record.condition === commonDeviceScoreCondition ? monitorScoreCondition(record) : '本次登录未命中扣分规则'}</td></tr>`;
   openDialog('登录评分明细', `
     <div class="detail-summary login-alert-summary"><div><span>会员ID／账号</span><strong>${record.memberId}／${record.user}</strong></div><div><span>登录时间</span><strong>${formatLoginTime(record.time)}</strong></div><div><span>本次评分</span><strong class="${scoreClass(record.score)}">${record.score}</strong></div>${verificationStatus}</div>
     <div class="detail-section"><h3>本次登录环境</h3><table class="mini-table"><tbody>${renderLoginEnvironmentRows(record, '建议动作')}</tbody></table></div>
