@@ -570,6 +570,7 @@ main { padding: 20px; }
 .review-history-scroll { overflow-x: auto; }
 .review-history-table th, .review-history-table td:not(:last-child) { white-space: nowrap; }
 .review-history-table th:last-child { min-width: 120px; }
+.review-history-table .empty-table-cell { text-align: center; color: #6c7d84; }
 .breakdown-current-value { color: #27364d; font-weight: 700; }
 .breakdown-risk-value { color: #d63b32; font-weight: 700; }
 .batch-user-field { display: grid; grid-template-columns: minmax(0, 1fr) 90px; align-items: center; gap: 12px; }
