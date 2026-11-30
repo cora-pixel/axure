@@ -1211,9 +1211,8 @@ function reviewMonitorAlert(row, status) {
 }
 
 function previewMonitorAlertTg(row) {
-  const eligible = monitorV2.tgEligible(loginAlertRows).has(row.id);
   openDialog('TG登录告警预览', `<p>【登录评分告警】</p><p>代理线：${row.agentLine || '—'}<br>会员账号：${row.user}<br>登录时间：${formatLoginTime(row.time)}<br>登录渠道：${loginChannel(row)}<br>登录 IP：${row.ip}<br>登录城市：${row.city ?? cityForIp(row.ip)}<br>登录设备号：${row.device === '未获取' ? row.device : '****' + row.device.slice(-4)}<br>本次评分：${row.score} 分<br>扣分判断条件：${monitorHits(row)}</p>
-    <p class="detail-help">${eligible ? '本笔符合发送频率限制。' : '同一会员24小时内已有一笔可发送，本笔不重复推送。'}原型仅预览。</p><div class="admin-dialog-actions"><button class="admin-btn secondary" data-review-back>返回告警明细</button><button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
+    <p class="detail-help">TG配置启用且有接收人时，每笔登录告警独立推送，不合并、不按会员限频。原型仅预览。</p><div class="admin-dialog-actions"><button class="admin-btn secondary" data-review-back>返回告警明细</button><button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
   $('[data-review-back]').addEventListener('click', () => openLoginAlertDetail(row.id));
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
 }
@@ -1906,7 +1905,7 @@ function openRiskTgidConfigDialog() {
       <div class="config-detail-label">配置默认值：</div><input id="riskTgidDefaultInput" value="${riskTgidConfig.defaultValue}" placeholder="未配置站点值时使用">
       <div class="config-detail-label">配置分组：</div><select><option>单值型</option></select>
       <div class="config-detail-label">配置值属性：</div><select><option>字符串</option></select>
-      <div class="config-detail-label">配置描述：</div><textarea disabled>用于配置用户账号风险评分提醒的Telegram ID。账号分数进入提醒范围时，系统向配置的TGID发送预警消息；多个TGID使用英文逗号分隔。</textarea>
+      <div class="config-detail-label">配置描述：</div><textarea disabled>${alertMonitor ? '每笔登录告警独立向启用的TGID推送，不合并、不限频；量级告警单独发送。多个TGID用英文逗号分隔。' : '用于配置用户账号风险评分提醒的Telegram ID。账号分数进入提醒范围时，系统向配置的TGID发送预警消息；多个TGID使用英文逗号分隔。'}</textarea>
       <div class="config-detail-label">是否禁用：</div><label class="config-disabled-check"><input type="checkbox" id="riskTgidDisabled" ${riskTgidConfig.disabled ? 'checked' : ''}>选中禁用</label>
     </div>
     <p class="config-error" id="riskTgidError" aria-live="polite"></p>

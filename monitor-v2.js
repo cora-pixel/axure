@@ -51,22 +51,9 @@ const monitorV2 = (() => {
       condition: breakdown.map(([label, , deduction]) => `${label} ${deduction}`).join('；') || '无扣分条件' };
   }
 
-  function tgEligible(rows) {
-    const last = new Map();
-    const eligible = new Set();
-    for (const row of [...rows].sort((a, b) => a.time.localeCompare(b.time))) {
-      const time = epoch(row.time);
-      if (!last.has(row.memberId) || time >= last.get(row.memberId) + day) {
-        eligible.add(row.id);
-        last.set(row.memberId, time);
-      }
-    }
-    return eligible;
-  }
-
   function hourly(count, mean) { return count >= 200 && count > mean * 3; }
   function canCount({ wake, alerted, held, risk, whitelisted, time, previousCount }) {
     return !(wake || alerted || held || risk || whitelisted) && (previousCount == null || time - previousCount >= day);
   }
-  return { day, epoch, format, defaults, names, states, state, persist, writeAudit, wakeWindow, score, tgEligible, hourly, canCount };
+  return { day, epoch, format, defaults, names, states, state, persist, writeAudit, wakeWindow, score, hourly, canCount };
 })();
