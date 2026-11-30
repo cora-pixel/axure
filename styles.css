@@ -563,6 +563,9 @@ main { padding: 20px; }
 .mini-table { width: 100%; border-collapse: collapse; }
 .mini-table th { background: #93a9cf; padding: 8px; font-size: 12px; }
 .mini-table td { border: 1px solid #deddd0; padding: 8px; font-size: 12px; }
+.review-history-scroll { overflow-x: auto; }
+.review-history-table th, .review-history-table td:not(:last-child) { white-space: nowrap; }
+.review-history-table th:last-child { min-width: 120px; }
 .breakdown-current-value { color: #27364d; font-weight: 700; }
 .breakdown-risk-value { color: #d63b32; font-weight: 700; }
 .batch-user-field { display: grid; grid-template-columns: minmax(0, 1fr) 90px; align-items: center; gap: 12px; }
