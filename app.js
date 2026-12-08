@@ -1058,13 +1058,13 @@ function renderMonitorCommonEnvironment(common) {
       extra: ({ channel, deviceInfo }) => [channel || '--', monitorKnown(deviceInfo) ? deviceInfo : '未采集'] },
   ];
   return groups.map(({ kind, title, registration, columns, extra }) => {
-    const headers = [...columns, '来源', '计数', '最后使用时间', '失效时间', '操作'];
+    const headers = [...columns, '来源', '计数', '最后使用时间', '失效时间'];
     const rows = [...common.values()].filter(entity => entity.kind === kind).map(entity => {
       const tag = registration && entity.source === '注册' ? `<span class="common-registration-label">${registration}（永久常用）</span>` : '';
       const additionalCells = [...extra(entity), entity.source, entity.count, monitorV2.format(entity.last),
         entity.expiration === Infinity ? '永久' : monitorV2.format(entity.expiration)]
         .map(value => `<td>${monitorEscape(value)}</td>`).join('');
-      return `<tr><td class="device-value">${monitorEscape(entity.value)}${tag}</td>${additionalCells}<td><button class="table-link" data-remove-environment="${monitorEscape(entity.key)}">移除</button></td></tr>`;
+      return `<tr><td class="device-value">${monitorEscape(entity.value)}${tag}</td>${additionalCells}</tr>`;
     }).join('');
     const headingId = `monitorCommon-${kind}`;
     return `<div class="detail-section"><h3 id="${headingId}">${title}</h3><div class="monitor-alert-details">
@@ -1081,23 +1081,8 @@ function openMonitorMemberEnvironment(row, back = null) {
     <div id="monitorCommonEnvironment">${renderMonitorCommonEnvironment(common)}</div>
     <div class="admin-dialog-actions">${back ? '<button class="admin-btn secondary" data-back-score-detail>返回评分明细</button>' : ''}<button class="admin-btn" data-dialog-cancel>关闭</button></div>`);
   $('#adminDialog').classList.add('score-detail-dialog');
-  $$('[data-remove-environment]').forEach(button => button.addEventListener('click', () =>
-    removeMonitorEnvironment(row, common.get(button.dataset.removeEnvironment), back)));
   $('[data-back-score-detail]')?.addEventListener('click', back);
   $('[data-dialog-cancel]').addEventListener('click', closeDialog);
-}
-
-function removeMonitorEnvironment(row, item, back) {
-  openDialog('移除常用环境', `<div class="admin-form"><label>当前记录</label><div>${item.value}</div><label for="monitorRemoveReason">移除原因 *</label><textarea id="monitorRemoveReason" maxlength="300"></textarea></div>
-    <p class="config-error" id="monitorRemoveError" aria-live="polite"></p><div class="admin-dialog-actions"><button class="admin-btn secondary" data-remove-back>取消</button><button class="admin-btn" data-confirm-remove>确认移除</button></div>`);
-  $('[data-remove-back]').addEventListener('click', () => openMonitorMemberEnvironment(row, back));
-  $('[data-confirm-remove]').addEventListener('click', () => {
-    const reason = $('#monitorRemoveReason').value.trim();
-    if (!reason) { $('#monitorRemoveError').textContent = '请填写移除原因。'; return; }
-    (monitorV2.state.removed[row.memberId] ??= {})[item.key] = { reason, time: monitorClock(), by: 'Cora' };
-    monitorV2.writeAudit('移除会员常用环境', item.value, reason, monitorV2.format(monitorClock()));
-    openMonitorMemberEnvironment(row, back);
-  });
 }
 
 function renderMonitorLoginAlerts(rows) {
