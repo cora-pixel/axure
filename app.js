@@ -1109,7 +1109,7 @@ function renderMonitorReviewButtons(row) {
   if (!row) return '';
   const status = monitorStatus(row);
   const button = (action, label) => `<button class="admin-btn secondary" data-review-action="${action}">${label}</button>`;
-  if (status === 'abnormal') return button('normal', '重新确认正常');
+  if (status === 'abnormal') return button('normal', '确认正常');
   const abnormal = button('abnormal', '标记异常');
   return status === 'normal' ? abnormal : button('normal', '确认正常') + abnormal;
 }
@@ -1123,7 +1123,7 @@ function reviewMonitorAlert(row, action, reopen) {
   const markAbnormal = action === 'abnormal';
   if (markAbnormal ? previousStatus === 'abnormal' : previousStatus === 'normal') return;
   const correcting = previousStatus === 'abnormal';
-  const title = markAbnormal ? '标记异常' : correcting ? '重新确认正常' : '确认正常';
+  const title = markAbnormal ? '标记异常' : '确认正常';
   const noteLabel = markAbnormal ? '标记原因' : correcting ? '更正原因' : '备注';
   const help = markAbnormal
     ? `${previousStatus === 'normal' ? '撤销本笔告警确认正常后新增的常用环境。' : ''}本笔登录的IP、城市和设备号在更正前不累计常用，不改变原评分或账号状态。`
