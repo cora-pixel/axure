@@ -1163,10 +1163,24 @@ function bindMonitorReviewButtons(row, reopen) {
   $$('[data-review-action]').forEach(button => button.addEventListener('click', () => reviewMonitorAlert(row, button.dataset.reviewAction, reopen)));
 }
 
+function hasMonitorReviewRisk(row) {
+  return isRiskEntityValue('ip', row.ip) || isRiskLoginDevice(row);
+}
+
+function showMonitorReviewRiskWarning(reopen) {
+  openDialog('提示', '<p>风险ip和风险设备的登录不可标记为正常</p><div class="admin-dialog-actions"><button class="admin-btn" data-review-warning-ok>确定</button></div>');
+  $('[data-review-warning-ok]').addEventListener('click', reopen);
+  const close = $('[data-dialog-close]');
+  close.removeEventListener('click', closeDialog);
+  close.addEventListener('click', reopen);
+  $('[data-review-warning-ok]').focus();
+}
+
 function reviewMonitorAlert(row, action, reopen) {
   const previousStatus = monitorStatus(row);
   const markAbnormal = action === 'abnormal';
   if (markAbnormal ? previousStatus === 'abnormal' : previousStatus === 'normal') return;
+  if (!markAbnormal && hasMonitorReviewRisk(row)) return showMonitorReviewRiskWarning(reopen);
   const correcting = previousStatus === 'abnormal';
   const title = markAbnormal ? '标记异常' : '确认正常';
   const noteLabel = markAbnormal ? '标记原因' : correcting ? '更正原因' : '备注';
@@ -1181,6 +1195,7 @@ function reviewMonitorAlert(row, action, reopen) {
   $('[data-review-back]').addEventListener('click', reopen);
   $('[data-save-review]').addEventListener('click', () => {
     if (monitorStatus(row) !== previousStatus) return reopen();
+    if (!markAbnormal && hasMonitorReviewRisk(row)) return showMonitorReviewRiskWarning(reopen);
     const method = $('#monitorVerifyMethod')?.value || '';
     const note = $('#monitorReviewNote').value.trim();
     if (!note || (!markAbnormal && !method)) {
