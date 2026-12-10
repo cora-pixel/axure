@@ -387,12 +387,25 @@ function monitorScoreCondition(row) {
 }
 
 function recordMonitorLogin(row, scope = loginScoreScope, config = scoringConfig, dormancy = monitorV2.state) {
+  const useIpBaseline = row.unfamiliarIp === undefined && monitorKnown(row.ip);
   const useCityBaseline = row.unfamiliarCity === undefined && row.time && monitorKnown(row.city);
-  const { common } = useCityBaseline ? monitorMemberState(row, monitorV2.epoch(row.time)) : {};
-  const subject = common ? { ...row, unfamiliarCity: !common.has(monitorEntityKey({ kind: 'city', value: row.city })) } : row;
+  const useDeviceBaseline = row.familiarDevices === undefined && row.deviceValid && monitorKnown(row.device);
+  const { common } = useIpBaseline || useCityBaseline || useDeviceBaseline
+    ? monitorMemberState(row, row.time ? monitorV2.epoch(row.time) : undefined) : {};
+  const subject = {
+    ...row,
+    riskIp: row.riskIp ?? isRiskEntityValue('ip', row.ip),
+    riskDevice: row.riskDevice ?? isRiskLoginDevice(row),
+    unfamiliarIp: useIpBaseline ? !common.has(monitorEntityKey({ kind: 'ip', value: row.ip })) : row.unfamiliarIp,
+    unfamiliarCity: useCityBaseline ? !common.has(monitorEntityKey({ kind: 'city', value: row.city })) : row.unfamiliarCity,
+    familiarDevices: useDeviceBaseline ? [...common.values()].filter(entity => entity.kind === 'device').map(entity => ({
+      device: entity.value, channel: entity.channel, deviceInfo: entity.deviceInfo, registered: entity.source === '注册',
+    })) : row.familiarDevices,
+  };
   const result = monitorV2.score(subject, scope, config, dormancy);
   if (!result) return null;
-  const record = { ...row, ...result };
+  const record = { ...row, riskIp: subject.riskIp, riskDevice: subject.riskDevice,
+    whitelistedIp: monitorV2.state.whitelist.includes(row.ip), ...result };
   loginScoreRows.push(record);
   if (record.alerted) loginAlertRows.push(record);
   return record;
@@ -408,11 +421,15 @@ if (alertMonitor) {
     { id: 'review-100', memberId: '2861033', user: 'familiar100demo@h8', time: '2026-11-30 13:05:00', ip: '203.0.113.33', city: '深圳市', unfamiliarCity: true, device: matchedDevice.device, deviceInfo: matchedDevice.deviceInfo, familiarDevices: [matchedDevice] },
     { id: 'review-missing', memberId: '2861034', user: 'missingdemo@h8', time: '2026-11-30 13:20:00', ip: '192.0.2.34', city: '未获取', deviceValid: false, device: '未获取' },
     { id: 'review-info-mismatch', memberId: '2861035', user: 'infodemo@h8', time: '2026-11-30 13:25:00', ip: '192.0.2.35', city: '深圳市', unfamiliarCity: true, device: mismatchDevice.device, deviceInfo: 'Windows 11 / Chrome 130 / zh-CN / 1920×1080', familiarDevices: [mismatchDevice] },
+    ...['2026-12-07 10:00:00', '2026-12-08 11:00:00'].map((time, index) => ({
+      id: `review-recount-${index + 1}`, memberId: '2861036', user: 'recountdemo@h8', time,
+      ip: '192.0.2.36', city: '苏州市', unfamiliarCity: true, device: 'Win10-Chrome-DEMO-RECOUNT', deviceInfo: monitorDemoDeviceInfo,
+    })),
   ];
   // These records are snapshots from when the demo agent line was in scope.
   const demoScope = { mode: 'agent', agentLineIds: [monitorDemoAgentName] };
   for (const scenario of demos) {
-    const row = { revised: true, channel: 'PC', deviceValid: true, unfamiliarIp: true, agentLine: monitorDemoAgentName, device: `Win10-Chrome-DEMO-${scenario.id}`, ...scenario };
+    const row = { revised: true, channel: 'PC', deviceValid: true, unfamiliarIp: true, familiarDevices: [], agentLine: monitorDemoAgentName, device: `Win10-Chrome-DEMO-${scenario.id}`, ...scenario };
     recordMonitorLogin(row, demoScope, monitorV2.defaults, monitorV2.defaultDormancy);
   }
 }
@@ -998,28 +1015,39 @@ function monitorMemberState(row, now = monitorClock()) {
   const alerts = loginAlertRows.filter(item => item.memberId === row.memberId);
   // Historical score-only alerts are tracked here once reviewed from the score table.
   alerts.push(...loginScoreRows.filter(item => item.memberId === row.memberId && item.alerted && !item.revised && !item.alertId && monitorV2.state.decisions[item.id]));
-  const confirmed = [];
+  const confirmed = new Map();
+  const decisionAt = id => {
+    const decision = monitorV2.state.decisions[id];
+    if (!decision || decision.time <= now) return decision;
+    return [...monitorV2.reviewHistory(id)].reverse().find(entry => entry.time <= now);
+  };
   for (const alert of alerts) {
-    const decision = monitorV2.state.decisions[alert.id];
-    if (decision?.status === 'normal') { confirmed.push({ alert, decision }); continue; }
+    if (!alert.time || monitorV2.epoch(alert.time) > now) continue;
+    const decision = decisionAt(alert.id);
     for (const entity of monitorLoginEntities(alert)) {
       const key = monitorEntityKey(entity);
+      if (decision?.status === 'normal') {
+        if (entity.kind !== 'city' && (confirmed.get(key)?.time ?? -Infinity) < decision.time) {
+          confirmed.set(key, { entity, time: decision.time, logins: [] });
+        }
+        continue;
+      }
       const existing = holds.get(key) || { ...entity, alerts: [], abnormal: false };
       existing.alerts.push(alert);
       existing.abnormal ||= decision?.status === 'abnormal';
       holds.set(key, existing);
     }
   }
-  const insert = (entity, source, count, last, start = last, expiresAt = null) => {
+  const insert = (entity, source, count, last, expiresAt = null, reviewed = null) => {
     const key = monitorEntityKey(entity);
     const removed = monitorV2.state.removed[row.memberId]?.[key];
-    if (removed && (source !== '运营确认' || removed.time >= start)) return;
+    if (removed && (reviewed === null || removed.time >= reviewed)) return;
     if (entity.kind === 'ip' && (isRiskEntityValue('ip', entity.value) || monitorV2.state.whitelist.includes(entity.value))) return;
     if (entity.kind === 'device' && isRiskEntityValue('device', entity.value, entity.channel)) return;
-    const expiration = source === '注册' ? Infinity : expiresAt ?? (start + commonEnvironmentConfig[entity.kind].expiryDays * monitorV2.day);
+    const expiration = source === '注册' ? Infinity : expiresAt ?? (last + commonEnvironmentConfig[entity.kind].expiryDays * monitorV2.day);
     if (expiration <= now) return;
     const previous = common.get(key);
-    if (previous?.source === '注册') return;
+    if (previous && (previous.source === '注册' || previous.last >= last)) return;
     common.set(key, { ...entity, key, source, count, last, expiration });
   };
   const storedIps = example?.ips.map(ip => [ip, '—', '2026-11-18 10:00:00']) ??
@@ -1036,12 +1064,29 @@ function monitorMemberState(row, now = monitorClock()) {
   }
   for (const [value, times] of example?.cityLogins ?? base?.cityLogins ?? []) {
     const city = monitorV2.cityBaseline(times.map(monitorV2.epoch), now, commonEnvironmentConfig.city);
-    if (city) insert({ kind: 'city', value }, '自动累计', city.count, city.last, city.last, city.expiration);
+    if (city) insert({ kind: 'city', value }, '自动累计', city.count, city.last, city.expiration);
   }
-  for (const { alert, decision } of confirmed.sort((a, b) => a.decision.time - b.decision.time)) {
-    for (const entity of monitorLoginEntities(alert)) {
-      if (entity.kind === 'city' || holds.has(monitorEntityKey(entity))) continue;
-      insert(entity, '运营确认', 0, monitorV2.epoch(alert.time), decision.time);
+  if (confirmed.size) {
+    // The score table has one row per login; an alert mirrors the same login.
+    for (const login of loginScoreRows) {
+      if (login.memberId !== row.memberId || !login.time || login.success === false) continue;
+      const time = monitorV2.epoch(login.time);
+      const cleared = decisionAt(login.alertId || login.id)?.status === 'normal';
+      const hit = id => login.breakdown.some(([label]) => label.startsWith(`${id} `));
+      const wake = login.inWakeWindow || login.breakdown.some(([label]) => label === 'S05 休眠唤醒期');
+      for (const entity of monitorLoginEntities(login)) {
+        const key = monitorEntityKey(entity);
+        const replay = confirmed.get(key);
+        if (!replay || holds.has(key)) continue;
+        const risk = entity.kind === 'ip' ? login.riskIp || hit('S06') : login.riskDevice || hit('S07');
+        if (monitorV2.canCount({ time, wake, risk, alerted: login.alerted && !cleared, whitelisted: login.whitelistedIp && entity.kind === 'ip' })) {
+          replay.logins.push({ time, deviceInfo: entity.deviceInfo });
+        }
+      }
+    }
+    for (const { entity, time, logins } of confirmed.values()) {
+      const result = monitorV2.reviewedBaseline(logins, time, now, commonEnvironmentConfig[entity.kind]);
+      if (result) insert({ ...entity, deviceInfo: result.deviceInfo }, '确认后重算', result.count, result.last, result.expiration, time);
     }
   }
   return { common, holds };
@@ -1126,8 +1171,8 @@ function reviewMonitorAlert(row, action, reopen) {
   const title = markAbnormal ? '标记异常' : '确认正常';
   const noteLabel = markAbnormal ? '标记原因' : correcting ? '更正原因' : '备注';
   const help = markAbnormal
-    ? `${previousStatus === 'normal' ? '撤销本笔告警确认正常后新增的常用环境。' : ''}本笔登录的IP、城市和设备号在更正前不累计常用，不改变原评分或账号状态。`
-    : `${correcting ? '保留原异常处理记录。' : ''}只解除本笔告警的环境标记，并把符合条件的IP和设备纳入常用。风险名单和其他未解除的标记仍优先。`;
+    ? `${previousStatus === 'normal' ? '本笔登录从常用IP和设备的重算中排除。' : ''}本笔登录的IP、城市和设备号在更正前不累计常用，不改变原评分或账号状态。`
+    : `${correcting ? '保留原异常处理记录。' : ''}只解除本笔标记。常用IP和同端设备按实际登录时间及配置重新计算，达标才认定，其他告警标记不变。`;
   openDialog(title, `
     <div class="environment-account"><span>会员／登录时间</span><strong>${row.user}／${formatLoginTime(row.time)}</strong></div>
     <p class="detail-help">${help}</p>

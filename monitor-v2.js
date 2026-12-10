@@ -97,5 +97,47 @@ const monitorV2 = (() => {
     return counted.length >= count ? { count: counted.length, last: counted[0], expiration: counted[count - 1] + window } : null;
   }
 
-  return { day, defaultDormancy, epoch, format, defaults, names, states, state, persist, writeAudit, reviewHistory, recordReview, wakeWindow, score, canCount, cityBaseline };
+  function reviewedBaseline(logins, reviewedAt, now, { days, count, expiryDays, disabled }) {
+    if (disabled || reviewedAt > now) return null;
+    const history = logins.filter(login => login.time <= now).sort((a, b) => a.time - b.time);
+    const inactivity = expiryDays * day;
+    const window = days * day;
+    const qualify = (at, end) => {
+      if (!end || history[end - 1].time + inactivity <= at) return null;
+      let total = 0;
+      let previousCount = null;
+      let deviceInfo = '';
+      for (let i = 0; i < end; i++) {
+        const login = history[i];
+        if (login.time <= at - window) continue;
+        if (canCount({ time: login.time, previousCount })) {
+          previousCount = login.time;
+          total++;
+        }
+        deviceInfo = completeDeviceInfo(login.deviceInfo) || deviceInfo;
+      }
+      const last = history[end - 1].time;
+      return total >= count ? { count: total, last, expiration: last + inactivity, deviceInfo, previousCount } : null;
+    };
+    const firstLaterLogin = history.findIndex(login => login.time > reviewedAt);
+    const future = firstLaterLogin === -1 ? history.length : firstLaterLogin;
+    let baseline = qualify(reviewedAt, future);
+    for (let i = future; i < history.length; i++) {
+      const { time, deviceInfo } = history[i];
+      if (!baseline || time >= baseline.expiration) {
+        baseline = qualify(time, i + 1);
+        continue;
+      }
+      if (canCount({ time, previousCount: baseline.previousCount })) {
+        baseline.previousCount = time;
+        baseline.count++;
+      }
+      baseline.last = time;
+      baseline.expiration = time + inactivity;
+      baseline.deviceInfo = completeDeviceInfo(deviceInfo) || baseline.deviceInfo;
+    }
+    return baseline?.expiration > now ? baseline : null;
+  }
+
+  return { day, defaultDormancy, epoch, format, defaults, names, states, state, persist, writeAudit, reviewHistory, recordReview, wakeWindow, score, canCount, cityBaseline, reviewedBaseline };
 })();
