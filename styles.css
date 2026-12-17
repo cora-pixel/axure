@@ -445,6 +445,38 @@ main { padding: 20px; }
 [data-alert-monitor] .monitor-score-record-table th:nth-child(9) { width: 90px; }
 [data-alert-monitor] .monitor-score-record-table { min-width: 1320px; }
 [data-alert-monitor] .score-detail-dialog .admin-dialog-actions { flex-wrap: wrap; }
+[data-alert-monitor] .toast { position: fixed; pointer-events: none; min-width: min(360px, 90vw); }
+[data-alert-monitor] .admin-btn:disabled { cursor: default; opacity: .55; }
+.admin-dialog.batch-review-dialog { width: min(610px, calc(100vw - 24px)); font-size: 14px; }
+.admin-dialog.batch-review-editor { width: min(800px, calc(100vw - 24px)); }
+.batch-history-scroll { overflow: auto; max-height: min(240px, 30vh); }
+.batch-history-scroll table { min-width: 620px; text-align: center; }
+.batch-history-scroll th { position: sticky; top: 0; white-space: nowrap; }
+.batch-history-scroll td:not(:nth-child(4)) { white-space: nowrap; }
+.batch-history-scroll td:nth-child(4) { width: 100%; min-width: 150px; overflow-wrap: anywhere; text-align: left; }
+.batch-history-scroll .empty-table-cell { color: #6c7d84; }
+.batch-review-dialog .admin-form { grid-template-columns: 80px minmax(0, 1fr); }
+.batch-review-dialog .admin-form > label, .batch-review-dialog .admin-form > span { text-align: right; }
+.batch-review-dialog #batchInputLabel { align-self: start; padding-top: 8px; }
+.batch-review-dialog .manual-result-options { flex-wrap: wrap; gap: 8px 26px; }
+.batch-review-dialog .manual-result-options input { accent-color: #405a93; }
+.batch-review-dialog textarea { line-height: 1.6; overflow-wrap: anywhere; }
+.batch-review-dialog .config-error { text-align: left; overflow-wrap: anywhere; margin: 12px 0 0; }
+.batch-review-dialog .config-error:empty { display: none; }
+.batch-review-details { display: grid; grid-template-columns: auto minmax(0, 1fr); max-height: 44vh; overflow: auto; border: 1px solid #ccdae1; margin: 0; }
+.batch-review-details dt, .batch-review-details dd { margin: 0; padding: 10px 12px; line-height: 1.5; }
+.batch-review-details dt { background: #e6edf3; color: #314e75; text-align: right; }
+.batch-review-details dd { background: #fff; overflow-wrap: anywhere; }
+.batch-review-details dt:not(:first-of-type), .batch-review-details dd:not(:first-of-type) { border-top: 1px solid #ccdae1; }
+.batch-review-summary { margin: 18px 0 0; text-align: center; }
+.batch-review-summary strong { color: #314e75; }
+@media (max-width: 540px) {
+  .batch-review-dialog .admin-dialog-body { padding: 14px; }
+  .batch-review-dialog .admin-form { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .batch-review-dialog .admin-form > label, .batch-review-dialog .admin-form > span { text-align: left; }
+  .batch-review-details dt, .batch-review-details dd { padding: 8px; }
+  .batch-review-dialog .admin-dialog-actions button { min-width: 0; padding: 0 20px; }
+}
 .monitor-alert-details { overflow-x: auto; }
 .monitor-alert-details table { min-width: 820px; }
 #monitorCommonEnvironment .empty-table-cell { text-align: center; color: #6c7d84; }

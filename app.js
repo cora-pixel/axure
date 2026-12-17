@@ -973,6 +973,7 @@ function renderAccountStatus(memberId) {
 const monitorClock = () => Math.max(Date.now(), monitorV2.epoch('2026-11-30 16:00:00'));
 const monitorEscape = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const monitorStatus = row => monitorV2.state.decisions[row.id]?.status || 'pending';
+const pendingMonitorAlert = row => monitorStatus(row) === 'pending';
 const monitorAlertIndex = () => alertMonitor ? new Map(loginAlertRows.map(row => [row.id, row])) : null;
 function monitorScoreRecordAlert(row, alertsById) {
   return alertsById?.get(row.alertId || row.id) ?? (alertMonitor && row.alerted && !row.alertId ? row : null);
@@ -1131,14 +1132,14 @@ function openMonitorMemberEnvironment(row, back = null) {
 }
 
 function renderMonitorLoginAlerts(rows) {
-  const status = $('#loginAlertReviewStatus').value;
-  const sorted = rows.filter(row => status === 'all' || status === monitorStatus(row)).sort((a, b) => b.time.localeCompare(a.time));
+  const sorted = rows.filter(pendingMonitorAlert).sort((a, b) => b.time.localeCompare(a.time));
   $('#loginAlertTableBody').innerHTML = sorted.map(row => {
     const state = monitorStatus(row);
     return `<tr><td>${monitorMemberLink(row)}</td><td>${row.user}</td><td>${formatLoginTime(row.time)}</td><td>${loginChannel(row)}</td><td class="${isRiskEntityValue('ip', row.ip) ? 'risk-login-value' : ''}">${row.ip}</td><td>${loginCity(row)}</td><td class="device-value ${isRiskLoginDevice(row) ? 'risk-login-value' : ''}">${row.device}</td><td class="score-text ${scoreClass(row.score)}">${row.score}</td><td class="score-condition">${monitorHits(row)}</td><td>${renderAccountStatus(row.memberId)}</td><td>${monitorV2.states[state]}</td><td><button class="table-link" data-login-alert-detail="${row.id}">告警明细</button></td></tr>`;
   }).join('') || '<tr><td colspan="12" class="empty-table-cell">暂无数据</td></tr>';
   $('#loginAlertTotal').textContent = sorted.length;
-  const pendingCount = loginAlertRows.filter(row => ['pending', 'ignored'].includes(monitorStatus(row))).length;
+  const pendingCount = loginAlertRows.filter(pendingMonitorAlert).length;
+  $('#pendingAlertCount').textContent = pendingCount;
   for (const id of ['loginAlertTabBadge', 'accountAlertBadge']) {
     const badge = $(`#${id}`);
     badge.textContent = pendingCount;
@@ -1176,6 +1177,156 @@ function showMonitorReviewRiskWarning(reopen) {
   $('[data-review-warning-ok]').focus();
 }
 
+const batchFields = { ip: 'IP', device: '设备号', memberId: '会员ID', user: '会员账号' };
+
+function renderMonitorBatchHistory() {
+  const batches = new Map();
+  for (const row of loginAlertRows) {
+    for (const entry of monitorV2.reviewHistory(row.id)) {
+      // Older batches stored the selected field only in the generated note.
+      const field = entry.batch === undefined
+        ? Object.keys(batchFields).find(key => entry.note === `按${batchFields[key]}批量处理`)
+        : entry.batch?.field;
+      if (!field) continue;
+      const id = entry.batch?.id ?? JSON.stringify([entry.time, entry.by, entry.status, field]);
+      if (!batches.has(id)) batches.set(id, { ...entry, field, values: new Set(), count: 0 });
+      const batch = batches.get(id);
+      batch.values.add(row[field]);
+      batch.count++;
+    }
+  }
+  const rows = [...batches.values()].sort((a, b) => b.time - a.time).map(batch => `<tr>
+    <td>${monitorV2.format(batch.time)}</td><td>${monitorEscape(batch.by)}</td>
+    <td>${batchFields[batch.field]}</td><td>${monitorEscape([...batch.values].join('，'))}</td>
+    <td>${batch.count}</td><td>${monitorV2.states[batch.status]}</td>
+  </tr>`).join('');
+  return `<div class="detail-section"><h3 id="batchHistoryTitle">操作记录</h3>
+    <div class="batch-history-scroll"><table class="mini-table" aria-labelledby="batchHistoryTitle">
+      <thead><tr><th>操作时间</th><th>操作人</th><th>处理依据</th><th>处理对象</th><th>告警条数</th><th>处理结果</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6" class="empty-table-cell">暂无操作记录</td></tr>'}</tbody>
+    </table></div></div>`;
+}
+
+function openMonitorBatchReview(draft = {}) {
+  openDialog('批量处理', `
+    <div class="admin-form">
+      <label for="batchReviewType">处理依据</label>
+      <select id="batchReviewType">${Object.entries(batchFields).map(([key, label]) =>
+        `<option value="${key}">${label}</option>`).join('')}</select>
+      <label for="batchReviewQuery" id="batchInputLabel"></label>
+      <textarea id="batchReviewQuery" rows="4" spellcheck="false"></textarea>
+      <span id="batchResultLabel">处理结果</span>
+      <div class="manual-result-options" role="radiogroup" aria-labelledby="batchResultLabel">
+        <label><input type="radio" name="batchReviewResult" value="normal">确认正常</label>
+        <label><input type="radio" name="batchReviewResult" value="abnormal">标记异常</label>
+      </div>
+    </div>
+    <p class="config-error" id="batchReviewError" role="alert"></p>
+    <div class="admin-dialog-actions"><button class="admin-btn secondary" data-dialog-cancel>取消</button>
+      <button class="admin-btn" id="batchReviewSubmit">提交</button></div>
+    ${renderMonitorBatchHistory()}`);
+  $('#adminDialog').classList.add('batch-review-dialog', 'batch-review-editor');
+  $('#batchReviewSubmit').disabled = !loginAlertRows.some(pendingMonitorAlert);
+  const type = $('#batchReviewType');
+  const query = $('#batchReviewQuery');
+  const error = $('#batchReviewError');
+  function setField() {
+    const label = batchFields[type.value];
+    $('#batchInputLabel').textContent = label;
+    query.placeholder = `请输入${label}，多个值用英文逗号分隔`;
+    error.textContent = '';
+  }
+  type.value = draft.type || 'ip';
+  setField();
+  query.value = draft.query || '';
+  type.onchange = () => {
+    query.value = '';
+    setField();
+    query.focus();
+  };
+  query.oninput = () => { error.textContent = ''; };
+  for (const radio of $$('input[name="batchReviewResult"]')) {
+    radio.checked = radio.value === draft.action;
+    radio.onchange = () => { error.textContent = ''; };
+  }
+  $('[data-dialog-cancel]').onclick = closeDialog;
+  $('#batchReviewSubmit').onclick = () => {
+    const field = type.value;
+    const label = batchFields[field];
+    const action = $('input[name="batchReviewResult"]:checked')?.value;
+    const inputs = query.value.split(/[,，\n]/).map(value => value.trim()).filter(Boolean);
+    if (!inputs.length) {
+      error.textContent = `请输入${label}。`;
+      return query.focus();
+    }
+    if (!action) {
+      error.textContent = '请选择处理结果。';
+      return;
+    }
+    const key = value => {
+      if (field === 'ip') return normalizeMonitorIp(value);
+      return field === 'user' ? value.toLowerCase() : value;
+    };
+    const requested = new Map(inputs.map(value => [key(value), value]));
+    const matched = new Set();
+    const rows = loginAlertRows.filter(row => {
+      if (!pendingMonitorAlert(row) || !monitorKnown(row[field]) || (field === 'device' && row.deviceValid === false)) return false;
+      const value = key(row[field]);
+      if (!value || !requested.has(value)) return false;
+      matched.add(value);
+      return true;
+    });
+    if (!rows.length) {
+      error.textContent = `未找到匹配的未处理告警，请核对${label}。`;
+      return;
+    }
+    const unmatched = [...requested].filter(([value]) => !matched.has(value)).map(([, original]) => original);
+    const back = () => openMonitorBatchReview({ type: field, query: query.value, action });
+    confirmMonitorBatch(rows, action, field, unmatched, back);
+  };
+  query.focus();
+}
+
+function confirmMonitorBatch(rows, action, field, unmatched, back) {
+  const normal = action === 'normal';
+  const blocked = new Set(normal ? rows.filter(hasMonitorReviewRisk) : []);
+  const eligible = rows.filter(row => !blocked.has(row));
+  if (!eligible.length) return showMonitorReviewRiskWarning(back);
+  const result = normal ? '正常' : '异常';
+  const details = Object.entries(batchFields).map(([key, label]) => {
+    const values = new Set(eligible.map(row => row[key] || '未获取'));
+    return `<dt>${key === 'ip' ? '涉及' : ''}${label}：</dt><dd>${monitorEscape([...values].join('，'))}</dd>`;
+  }).join('');
+  openDialog('二次确认', `
+    <dl class="batch-review-details">${details}</dl>
+    ${unmatched.length ? `<p class="config-error">未匹配到未处理告警的${batchFields[field]}：${monitorEscape(unmatched.join('，'))}</p>` : ''}
+    ${blocked.size ? `<p class="config-error">风险ip和风险设备的登录不可标记为正常，已跳过 ${blocked.size} 条，仍保留在告警表。</p>` : ''}
+    <p class="batch-review-summary">共 <strong>${eligible.length}</strong> 条告警标记为<strong>${result}</strong>，是否确认？</p>
+    <div class="admin-dialog-actions"><button class="admin-btn secondary" data-review-back>取消</button>
+      <button class="admin-btn" id="batchReviewConfirm">确认</button></div>`);
+  $('#adminDialog').classList.add('batch-review-dialog');
+  $('[data-review-back]').onclick = back;
+  $('#batchReviewConfirm').onclick = () => {
+    if (rows.some(row => !pendingMonitorAlert(row) || (normal && blocked.has(row) !== hasMonitorReviewRisk(row)))) {
+      renderFilteredLoginAlerts();
+      renderFilteredScoreRecords();
+      closeDialog();
+      showToast('告警状态已变化，请重新选择。');
+      return;
+    }
+    saveMonitorReviews(eligible, action, '', `按${batchFields[field]}批量处理`, field);
+    openMonitorBatchReview({ type: field });
+    showToast(`已将 ${eligible.length} 条告警标记为${result}`);
+  };
+}
+
+function saveMonitorReviews(rows, action, method, note, field = null) {
+  const batch = field ? { id: crypto.randomUUID(), field } : null;
+  monitorV2.recordReviews(rows.map(row => row.id), { status: action, method, note, time: monitorClock(), by: 'Cora', batch });
+  renderFilteredLoginAlerts();
+  renderFilteredScoreRecords();
+}
+
 function reviewMonitorAlert(row, action, reopen) {
   const previousStatus = monitorStatus(row);
   const markAbnormal = action === 'abnormal';
@@ -1183,29 +1334,38 @@ function reviewMonitorAlert(row, action, reopen) {
   if (!markAbnormal && hasMonitorReviewRisk(row)) return showMonitorReviewRiskWarning(reopen);
   const correcting = previousStatus === 'abnormal';
   const title = markAbnormal ? '标记异常' : '确认正常';
-  const noteLabel = markAbnormal ? '标记原因' : correcting ? '更正原因' : '备注';
+  const fromAlerts = $('#alertsPanel').classList.contains('active');
   const help = markAbnormal
     ? `${previousStatus === 'normal' ? '本笔登录从常用IP和设备的重算中排除。' : ''}本笔登录的IP、城市和设备号在更正前不累计常用，不改变原评分或账号状态。`
     : `${correcting ? '保留原异常处理记录。' : ''}只解除本笔标记。常用IP和同端设备按实际登录时间及配置重新计算，达标才认定，其他告警标记不变。`;
-  openDialog(title, `
+  const preview = `
     <div class="environment-account"><span>会员／登录时间</span><strong>${row.user}／${formatLoginTime(row.time)}</strong></div>
-    <p class="detail-help">${help}</p>
+    <p class="detail-help">${help}</p>`;
+  openMonitorReviewForm(title, preview, action, correcting, reopen, (method, note) => {
+    if (monitorStatus(row) !== previousStatus) return reopen();
+    if (!markAbnormal && hasMonitorReviewRisk(row)) return showMonitorReviewRiskWarning(reopen);
+    saveMonitorReviews([row], action, method, note);
+    if (!fromAlerts) return reopen();
+    closeDialog();
+    showToast(`已${title}，处理记录已保存至登录评分总表`);
+  });
+}
+
+function openMonitorReviewForm(title, preview, action, correcting, reopen, save) {
+  const markAbnormal = action === 'abnormal';
+  const noteLabel = markAbnormal ? '标记原因' : correcting ? '更正原因' : '备注';
+  openDialog(title, `${preview}
     <div class="admin-form">${markAbnormal ? '' : '<label for="monitorVerifyMethod">核实方式 *</label><select id="monitorVerifyMethod"><option value="">请选择</option><option>联系本人</option><option>核对资料</option></select>'}<label for="monitorReviewNote">${noteLabel} *</label><textarea id="monitorReviewNote" maxlength="300"></textarea></div>
     <p class="config-error" id="monitorReviewError" aria-live="polite"></p><div class="admin-dialog-actions"><button class="admin-btn secondary" data-review-back>取消</button><button class="admin-btn" data-save-review>确认</button></div>`);
   $('[data-review-back]').addEventListener('click', reopen);
   $('[data-save-review]').addEventListener('click', () => {
-    if (monitorStatus(row) !== previousStatus) return reopen();
-    if (!markAbnormal && hasMonitorReviewRisk(row)) return showMonitorReviewRiskWarning(reopen);
     const method = $('#monitorVerifyMethod')?.value || '';
     const note = $('#monitorReviewNote').value.trim();
     if (!note || (!markAbnormal && !method)) {
       $('#monitorReviewError').textContent = markAbnormal ? `请填写${noteLabel}。` : `请选择核实方式并填写${noteLabel}。`;
       return;
     }
-    monitorV2.recordReview(row.id, { status: action, method, note, time: monitorClock(), by: 'Cora' });
-    renderFilteredLoginAlerts();
-    renderFilteredScoreRecords();
-    reopen();
+    save(method, note);
   });
 }
 
@@ -2617,6 +2777,7 @@ if ($('#loginAlertSearchType')) $('#loginAlertSearchType').addEventListener('cha
   $('#loginAlertKeyword').placeholder = placeholders[$('#loginAlertSearchType').value];
 });
 if ($('#loginAlertSearchBtn')) $('#loginAlertSearchBtn').addEventListener('click', renderFilteredLoginAlerts);
+$('#loginAlertBatchReviewBtn')?.addEventListener('click', () => openMonitorBatchReview());
 if ($('#loginAlertBatchVerifyBtn')) $('#loginAlertBatchVerifyBtn').addEventListener('click', () => openLoginAlertBatchVerifyDialog($$('.login-alert-select:checked').map(input => input.dataset.alertId)));
 if ($('#loginAlertBatchUnfreezeBtn')) $('#loginAlertBatchUnfreezeBtn').addEventListener('click', () => openLoginAlertBatchUnfreezeDialog($$('.login-alert-select:checked').map(input => input.dataset.alertId)));
 if ($('#loginAlertBatchFreezeBtn')) $('#loginAlertBatchFreezeBtn').addEventListener('click', () => openLoginAlertBatchFreezeDialog($$('.login-alert-select:checked').map(input => input.dataset.alertId)));
@@ -2635,7 +2796,6 @@ if ($('#loginAlertResetBtn')) $('#loginAlertResetBtn').addEventListener('click',
   $('#loginAlertAccountStatus').value = 'all';
   if (alertMonitor) {
     $('#loginAlertRule').value = 'all';
-    $('#loginAlertReviewStatus').value = 'all';
     $('#loginAlertLoginStart').value = '';
     $('#loginAlertLoginEnd').value = '';
   }

@@ -31,9 +31,15 @@ const monitorV2 = (() => {
     return current ? current.history ?? [current] : [];
   }
 
-  function recordReview(id, decision) {
-    state.decisions[id] = { ...decision, history: [...reviewHistory(id), decision] };
+  function recordReviews(ids, decision) {
+    for (const id of new Set(ids)) {
+      state.decisions[id] = { ...decision, history: [...reviewHistory(id), decision] };
+    }
     persist();
+  }
+
+  function recordReview(id, decision) {
+    recordReviews([id], decision);
   }
 
   function wakeWindow(previous, time, start = null, config = state) {
@@ -139,5 +145,5 @@ const monitorV2 = (() => {
     return baseline?.expiration > now ? baseline : null;
   }
 
-  return { day, defaultDormancy, epoch, format, defaults, names, states, state, persist, writeAudit, reviewHistory, recordReview, wakeWindow, score, canCount, cityBaseline, reviewedBaseline };
+  return { day, defaultDormancy, epoch, format, defaults, names, states, state, persist, writeAudit, reviewHistory, recordReview, recordReviews, wakeWindow, score, canCount, cityBaseline, reviewedBaseline };
 })();
