@@ -450,10 +450,11 @@ main { padding: 20px; }
 .admin-dialog.batch-review-dialog { width: min(610px, calc(100vw - 24px)); font-size: 14px; }
 .admin-dialog.batch-review-editor { width: min(800px, calc(100vw - 24px)); }
 .batch-history-scroll { overflow: auto; max-height: min(240px, 30vh); }
-.batch-history-scroll table { min-width: 620px; text-align: center; }
+.batch-history-scroll table { min-width: 705px; text-align: center; }
 .batch-history-scroll th { position: sticky; top: 0; white-space: nowrap; }
-.batch-history-scroll td:not(:nth-child(4)) { white-space: nowrap; }
-.batch-history-scroll td:nth-child(4) { width: 100%; min-width: 150px; overflow-wrap: anywhere; text-align: left; }
+.batch-history-scroll td:not(:nth-child(4), .review-note) { white-space: nowrap; }
+.batch-history-scroll td:nth-child(4), .batch-history-scroll .review-note { width: 23%; min-width: 136px; overflow-wrap: anywhere; text-align: left; }
+.review-note { white-space: pre-wrap; }
 .batch-history-scroll .empty-table-cell { color: #6c7d84; }
 .batch-review-dialog .admin-form { grid-template-columns: 80px minmax(0, 1fr); }
 .batch-review-dialog .admin-form > label, .batch-review-dialog .admin-form > span { text-align: right; }

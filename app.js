@@ -1178,6 +1178,8 @@ function showMonitorReviewRiskWarning(reopen) {
 }
 
 const batchFields = { ip: 'IP', device: '设备号', memberId: '会员ID', user: '会员账号' };
+const monitorReviewNoteLabel = (action, correcting = false) =>
+  action === 'abnormal' ? '标记原因' : correcting ? '更正原因' : '备注';
 
 function renderMonitorBatchHistory() {
   const batches = new Map();
@@ -1199,11 +1201,12 @@ function renderMonitorBatchHistory() {
     <td>${monitorV2.format(batch.time)}</td><td>${monitorEscape(batch.by)}</td>
     <td>${batchFields[batch.field]}</td><td>${monitorEscape([...batch.values].join('，'))}</td>
     <td>${batch.count}</td><td>${monitorV2.states[batch.status]}</td>
+    <td class="review-note">${monitorEscape(batch.note) || '--'}</td>
   </tr>`).join('');
   return `<div class="detail-section"><h3 id="batchHistoryTitle">操作记录</h3>
     <div class="batch-history-scroll"><table class="mini-table" aria-labelledby="batchHistoryTitle">
-      <thead><tr><th>操作时间</th><th>操作人</th><th>处理依据</th><th>处理对象</th><th>告警条数</th><th>处理结果</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="6" class="empty-table-cell">暂无操作记录</td></tr>'}</tbody>
+      <thead><tr><th>操作时间</th><th>操作人</th><th>处理依据</th><th>处理对象</th><th>告警条数</th><th>处理结果</th><th>备注／原因</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7" class="empty-table-cell">暂无操作记录</td></tr>'}</tbody>
     </table></div></div>`;
 }
 
@@ -1220,6 +1223,8 @@ function openMonitorBatchReview(draft = {}) {
         <label><input type="radio" name="batchReviewResult" value="normal">确认正常</label>
         <label><input type="radio" name="batchReviewResult" value="abnormal">标记异常</label>
       </div>
+      <label for="batchReviewNote" id="batchReviewNoteLabel">${monitorReviewNoteLabel(draft.action)} *</label>
+      <textarea id="batchReviewNote" maxlength="300" required aria-describedby="batchReviewError"></textarea>
     </div>
     <p class="config-error" id="batchReviewError" role="alert"></p>
     <div class="admin-dialog-actions"><button class="admin-btn secondary" data-dialog-cancel>取消</button>
@@ -1229,6 +1234,7 @@ function openMonitorBatchReview(draft = {}) {
   $('#batchReviewSubmit').disabled = !loginAlertRows.some(pendingMonitorAlert);
   const type = $('#batchReviewType');
   const query = $('#batchReviewQuery');
+  const noteInput = $('#batchReviewNote');
   const error = $('#batchReviewError');
   function setField() {
     const label = batchFields[type.value];
@@ -1244,10 +1250,14 @@ function openMonitorBatchReview(draft = {}) {
     setField();
     query.focus();
   };
-  query.oninput = () => { error.textContent = ''; };
+  noteInput.value = draft.note || '';
+  query.oninput = noteInput.oninput = () => { error.textContent = ''; };
   for (const radio of $$('input[name="batchReviewResult"]')) {
     radio.checked = radio.value === draft.action;
-    radio.onchange = () => { error.textContent = ''; };
+    radio.onchange = () => {
+      $('#batchReviewNoteLabel').textContent = `${monitorReviewNoteLabel(radio.value)} *`;
+      error.textContent = '';
+    };
   }
   $('[data-dialog-cancel]').onclick = closeDialog;
   $('#batchReviewSubmit').onclick = () => {
@@ -1280,14 +1290,19 @@ function openMonitorBatchReview(draft = {}) {
       error.textContent = `未找到匹配的未处理告警，请核对${label}。`;
       return;
     }
+    const note = noteInput.value.trim();
+    if (!note) {
+      error.textContent = `请填写${monitorReviewNoteLabel(action)}。`;
+      return noteInput.focus();
+    }
     const unmatched = [...requested].filter(([value]) => !matched.has(value)).map(([, original]) => original);
-    const back = () => openMonitorBatchReview({ type: field, query: query.value, action });
-    confirmMonitorBatch(rows, action, field, unmatched, back);
+    const back = () => openMonitorBatchReview({ type: field, query: query.value, action, note: noteInput.value });
+    confirmMonitorBatch(rows, action, field, note, unmatched, back);
   };
   query.focus();
 }
 
-function confirmMonitorBatch(rows, action, field, unmatched, back) {
+function confirmMonitorBatch(rows, action, field, note, unmatched, back) {
   const normal = action === 'normal';
   const blocked = new Set(normal ? rows.filter(hasMonitorReviewRisk) : []);
   const eligible = rows.filter(row => !blocked.has(row));
@@ -1298,7 +1313,9 @@ function confirmMonitorBatch(rows, action, field, unmatched, back) {
     return `<dt>${key === 'ip' ? '涉及' : ''}${label}：</dt><dd>${monitorEscape([...values].join('，'))}</dd>`;
   }).join('');
   openDialog('二次确认', `
-    <dl class="batch-review-details">${details}</dl>
+    <dl class="batch-review-details">${details}
+      <dt>${monitorReviewNoteLabel(action)}：</dt><dd class="review-note">${monitorEscape(note)}</dd>
+    </dl>
     ${unmatched.length ? `<p class="config-error">未匹配到未处理告警的${batchFields[field]}：${monitorEscape(unmatched.join('，'))}</p>` : ''}
     ${blocked.size ? `<p class="config-error">风险ip和风险设备的登录不可标记为正常，已跳过 ${blocked.size} 条，仍保留在告警表。</p>` : ''}
     <p class="batch-review-summary">共 <strong>${eligible.length}</strong> 条告警标记为<strong>${result}</strong>，是否确认？</p>
@@ -1314,7 +1331,7 @@ function confirmMonitorBatch(rows, action, field, unmatched, back) {
       showToast('告警状态已变化，请重新选择。');
       return;
     }
-    saveMonitorReviews(eligible, action, '', `按${batchFields[field]}批量处理`, field);
+    saveMonitorReviews(eligible, action, '', note, field);
     openMonitorBatchReview({ type: field });
     showToast(`已将 ${eligible.length} 条告警标记为${result}`);
   };
@@ -1353,7 +1370,7 @@ function reviewMonitorAlert(row, action, reopen) {
 
 function openMonitorReviewForm(title, preview, action, correcting, reopen, save) {
   const markAbnormal = action === 'abnormal';
-  const noteLabel = markAbnormal ? '标记原因' : correcting ? '更正原因' : '备注';
+  const noteLabel = monitorReviewNoteLabel(action, correcting);
   openDialog(title, `${preview}
     <div class="admin-form">${markAbnormal ? '' : '<label for="monitorVerifyMethod">核实方式 *</label><select id="monitorVerifyMethod"><option value="">请选择</option><option>联系本人</option><option>核对资料</option></select>'}<label for="monitorReviewNote">${noteLabel} *</label><textarea id="monitorReviewNote" maxlength="300"></textarea></div>
     <p class="config-error" id="monitorReviewError" aria-live="polite"></p><div class="admin-dialog-actions"><button class="admin-btn secondary" data-review-back>取消</button><button class="admin-btn" data-save-review>确认</button></div>`);
@@ -1375,7 +1392,7 @@ function renderMonitorReviewHistory(row) {
   const rows = entries.map(({ status, by, time, method, note }) => `<tr>
     <td>${monitorV2.states[status]}</td><td>${environmentStatus[status] || '待确认，不累计'}</td>
     <td>${monitorEscape(by) || '--'}</td><td>${Number.isFinite(time) ? monitorV2.format(time) : '--'}</td>
-    <td>${monitorEscape(method) || '--'}</td><td class="score-condition">${monitorEscape(note) || '--'}</td>
+    <td>${monitorEscape(method) || '--'}</td><td class="score-condition review-note">${monitorEscape(note) || '--'}</td>
   </tr>`).join('') || '<tr><td colspan="6" class="empty-table-cell">暂无处理记录</td></tr>';
   return `<div class="detail-section"><h3 id="monitorReviewHistoryTitle">处理记录</h3><div class="review-history-scroll">
     <table class="mini-table review-history-table" aria-labelledby="monitorReviewHistoryTitle"><thead><tr>
